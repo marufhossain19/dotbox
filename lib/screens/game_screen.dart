@@ -267,7 +267,7 @@ class _GameScreenState extends State<GameScreen> {
         backgroundColor: AppTheme.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: AppTheme.border),
+          side: BorderSide(color: AppTheme.border),
         ),
         title: Row(
           children: [
@@ -408,7 +408,7 @@ class _GameScreenState extends State<GameScreen> {
         backgroundColor: AppTheme.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(24),
-          side: const BorderSide(color: AppTheme.border, width: 1.2),
+          side: BorderSide(color: AppTheme.border, width: 1.2),
         ),
         insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
         child: Padding(
@@ -490,7 +490,7 @@ class _GameScreenState extends State<GameScreen> {
                       _triggerAiMove();
                     }
                   },
-                  icon: const Icon(Icons.casino_rounded, size: 18, color: AppTheme.textPrimary),
+                  icon: Icon(Icons.casino_rounded, size: 18, color: AppTheme.textPrimary),
                   label: Text(
                     'Random Coin Toss',
                     style: GoogleFonts.plusJakartaSans(
@@ -500,7 +500,7 @@ class _GameScreenState extends State<GameScreen> {
                     ),
                   ),
                   style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: AppTheme.border, width: 1.2),
+                    side: BorderSide(color: AppTheme.border, width: 1.2),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -577,7 +577,7 @@ class _GameScreenState extends State<GameScreen> {
                 ],
               ),
             ),
-            const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: AppTheme.textSecondary),
+            Icon(Icons.arrow_forward_ios_rounded, size: 14, color: AppTheme.textSecondary),
           ],
         ),
       ),
@@ -863,7 +863,7 @@ class _GameScreenState extends State<GameScreen> {
         backgroundColor: AppTheme.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: AppTheme.border),
+          side: BorderSide(color: AppTheme.border),
         ),
         title: Text(
           isOnlineActive ? 'Leave & Forfeit Match?' : 'Leave Match?',
@@ -1132,6 +1132,21 @@ class _GameScreenState extends State<GameScreen> {
             onPressed: !_isBoardLocked ? _giveHint : null,
             icon: const Icon(Icons.lightbulb_outline_rounded, size: 22),
             tooltip: 'Show Safe Edge Hint',
+          ),
+
+          // Theme toggle
+          IconButton(
+            onPressed: () {
+              SettingsService().toggleDarkMode();
+              setState(() {});
+            },
+            icon: Icon(
+              SettingsService().isDarkMode
+                  ? Icons.dark_mode_rounded
+                  : Icons.light_mode_rounded,
+              size: 22,
+            ),
+            tooltip: 'Toggle Dark Mode',
           ),
 
           // Mute toggle

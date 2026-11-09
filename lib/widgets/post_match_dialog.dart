@@ -32,7 +32,7 @@ class PostMatchDialog extends StatelessWidget {
       backgroundColor: AppTheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(24),
-        side: const BorderSide(color: AppTheme.border, width: 1),
+        side: BorderSide(color: AppTheme.border, width: 1),
       ),
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
       child: Padding(

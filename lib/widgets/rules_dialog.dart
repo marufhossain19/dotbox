@@ -10,7 +10,7 @@ class RulesDialog extends StatelessWidget {
     return Dialog(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: AppTheme.border, width: 1),
+        side: BorderSide(color: AppTheme.border, width: 1),
       ),
       backgroundColor: AppTheme.surface,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
@@ -32,7 +32,7 @@ class RulesDialog extends StatelessWidget {
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close, color: AppTheme.textSecondary, size: 20),
+                  icon: Icon(Icons.close, color: AppTheme.textSecondary, size: 20),
                   onPressed: () => Navigator.of(context).pop(),
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,

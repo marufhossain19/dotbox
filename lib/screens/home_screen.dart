@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../constants/app_theme.dart';
 import '../models/game_models.dart';
+import '../services/settings_service.dart';
 import '../widgets/dotbox_logo.dart';
 import '../widgets/rules_dialog.dart';
 import '../widgets/settings_sheet.dart';
@@ -125,7 +126,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(color: AppTheme.border, width: 1),
                       ),
-                      child: const Center(
+                      child: Center(
                         child: Text(
                           '?',
                           style: TextStyle(
@@ -134,6 +135,32 @@ class _HomeScreenState extends State<HomeScreen> {
                             color: AppTheme.textPrimary,
                           ),
                         ),
+                      ),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                  ),
+                  const SizedBox(width: 6),
+                  // Dark mode toggle button
+                  IconButton(
+                    onPressed: () {
+                      SettingsService().toggleDarkMode();
+                      setState(() {});
+                    },
+                    icon: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: AppTheme.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppTheme.border, width: 1),
+                      ),
+                      child: Icon(
+                        SettingsService().isDarkMode
+                            ? Icons.dark_mode_rounded
+                            : Icons.light_mode_rounded,
+                        size: 18,
+                        color: AppTheme.textPrimary,
                       ),
                     ),
                     visualDensity: VisualDensity.compact,
@@ -151,7 +178,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(color: AppTheme.border, width: 1),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.settings_outlined,
                         size: 18,
                         color: AppTheme.textPrimary,
@@ -191,7 +218,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const SizedBox(height: 12),
-                          const Divider(height: 1, color: AppTheme.border),
+                          Divider(height: 1, color: AppTheme.border),
                           const SizedBox(height: 12),
                           Text(
                             'AI Difficulty',
@@ -235,12 +262,12 @@ class _HomeScreenState extends State<HomeScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const SizedBox(height: 12),
-                          const Divider(height: 1, color: AppTheme.border),
+                          Divider(height: 1, color: AppTheme.border),
                           const SizedBox(height: 12),
 
                           // Role Selector First
                           Text(
-                            'Your Role',
+                            'Online Mode',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -252,121 +279,146 @@ class _HomeScreenState extends State<HomeScreen> {
                             children: [
                               _buildRoleSegment(
                                 role: OnlineRole.host,
-                                label: 'Host (P1 • Sky Blue)',
-                                activeColor: AppTheme.p1Primary,
+                                label: 'Create Room',
                               ),
                               const SizedBox(width: 8),
                               _buildRoleSegment(
                                 role: OnlineRole.join,
-                                label: 'Join (P2 • Bright Red)',
-                                activeColor: AppTheme.p2Primary,
+                                label: 'Join Room',
                               ),
                             ],
                           ),
                           const SizedBox(height: 14),
 
-                          // 4-Digit Room Code
-                          Text(
-                            _selectedRole == OnlineRole.host
-                                ? 'Your 4-Digit Room Code'
-                                : 'Enter Host\'s 4-Digit Code',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: _roomCodeCtrl,
-                                  keyboardType: TextInputType.number,
-                                  maxLength: 4,
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 4.0,
-                                    color: AppTheme.textPrimary,
-                                  ),
-                                  decoration: InputDecoration(
-                                    counterText: '',
-                                    filled: true,
-                                    fillColor: AppTheme.background,
-                                    hintText: _selectedRole == OnlineRole.join ? '4821' : '',
-                                    hintStyle: GoogleFonts.plusJakartaSans(
-                                      color: AppTheme.textSecondary.withValues(alpha: 0.5),
-                                      letterSpacing: 4.0,
-                                    ),
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 10,
-                                    ),
-                                    enabledBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                      borderSide: const BorderSide(
-                                        color: AppTheme.border,
-                                        width: 1,
-                                      ),
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                      borderSide: const BorderSide(
-                                        color: AppTheme.textPrimary,
-                                        width: 1.5,
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                          // If Create Room: show generated code display
+                          if (_selectedRole == OnlineRole.host) ...[
+                            Text(
+                              'Room Code',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textSecondary,
                               ),
-                              const SizedBox(width: 8),
-                              if (_selectedRole == OnlineRole.host) ...[
-                                IconButton(
-                                  onPressed: () {
-                                    setState(() {
-                                      _lastGeneratedCode = _generateRoomCode();
-                                      _roomCodeCtrl.text = _lastGeneratedCode;
-                                    });
-                                  },
-                                  tooltip: 'Generate New Code',
-                                  icon: Container(
-                                    width: 38,
-                                    height: 38,
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.background,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: AppTheme.border),
+                            ),
+                            const SizedBox(height: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                              decoration: BoxDecoration(
+                                color: AppTheme.background,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: AppTheme.border, width: 1.2),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    _roomCodeCtrl.text,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 6.0,
+                                      color: AppTheme.textPrimary,
                                     ),
-                                    child: const Icon(Icons.refresh_rounded, size: 18),
                                   ),
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                                const SizedBox(width: 4),
-                                IconButton(
-                                  onPressed: () {
-                                    Clipboard.setData(ClipboardData(text: _roomCodeCtrl.text));
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('Room code copied!'),
-                                        duration: Duration(seconds: 1),
+                                  Row(
+                                    children: [
+                                      IconButton(
+                                        onPressed: () {
+                                          setState(() {
+                                            _lastGeneratedCode = _generateRoomCode();
+                                            _roomCodeCtrl.text = _lastGeneratedCode;
+                                          });
+                                        },
+                                        tooltip: 'Generate New Code',
+                                        icon: const Icon(Icons.refresh_rounded, size: 20),
+                                        visualDensity: VisualDensity.compact,
+                                        color: AppTheme.textPrimary,
                                       ),
-                                    );
-                                  },
-                                  tooltip: 'Copy Code',
-                                  icon: Container(
-                                    width: 38,
-                                    height: 38,
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.background,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: AppTheme.border),
-                                    ),
-                                    child: const Icon(Icons.copy_rounded, size: 18),
+                                      const SizedBox(width: 4),
+                                      IconButton(
+                                        onPressed: () {
+                                          Clipboard.setData(ClipboardData(text: _roomCodeCtrl.text));
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(
+                                              content: Text('Room code copied!'),
+                                              duration: Duration(seconds: 1),
+                                            ),
+                                          );
+                                        },
+                                        tooltip: 'Copy Code',
+                                        icon: const Icon(Icons.copy_rounded, size: 20),
+                                        visualDensity: VisualDensity.compact,
+                                        color: AppTheme.textPrimary,
+                                      ),
+                                    ],
                                   ),
-                                  visualDensity: VisualDensity.compact,
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Share this code with your opponent, then tap Start Match.',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11,
+                                color: AppTheme.textSecondary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ] else ...[
+                            // If Join Room: show input of typing code
+                            Text(
+                              'Enter Host\'s 4-Digit Code',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _roomCodeCtrl,
+                                    keyboardType: TextInputType.number,
+                                    maxLength: 4,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 4.0,
+                                      color: AppTheme.textPrimary,
+                                    ),
+                                    decoration: InputDecoration(
+                                      counterText: '',
+                                      filled: true,
+                                      fillColor: AppTheme.background,
+                                      hintText: 'e.g. 4821',
+                                      hintStyle: GoogleFonts.plusJakartaSans(
+                                        color: AppTheme.textSecondary.withValues(alpha: 0.5),
+                                        letterSpacing: 4.0,
+                                      ),
+                                      contentPadding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 10,
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                        borderSide: BorderSide(
+                                          color: AppTheme.border,
+                                          width: 1,
+                                        ),
+                                      ),
+                                      focusedBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                        borderSide: BorderSide(
+                                          color: AppTheme.textPrimary,
+                                          width: 1.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ] else ...[
+                                const SizedBox(width: 8),
                                 IconButton(
                                   onPressed: () async {
                                     final data = await Clipboard.getData('text/plain');
@@ -378,8 +430,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                   },
                                   tooltip: 'Paste Code',
                                   icon: Container(
-                                    width: 38,
-                                    height: 38,
+                                    width: 42,
+                                    height: 42,
                                     decoration: BoxDecoration(
                                       color: AppTheme.background,
                                       borderRadius: BorderRadius.circular(10),
@@ -390,9 +442,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   visualDensity: VisualDensity.compact,
                                 ),
                               ],
-                            ],
-                          ),
-                          if (_selectedRole == OnlineRole.join) ...[
+                            ),
                             const SizedBox(height: 10),
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -403,7 +453,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.sync_rounded, size: 14, color: AppTheme.textSecondary),
+                                  Icon(Icons.sync_rounded, size: 14, color: AppTheme.textSecondary),
                                   const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
@@ -438,20 +488,17 @@ class _HomeScreenState extends State<HomeScreen> {
                       children: [
                         _buildSizeCard(
                           size: 3,
-                          title: '3×3 Boxes',
-                          subtitle: '4×4 Dots • Quick',
+                          title: '3×3 Box',
                         ),
                         const SizedBox(width: 8),
                         _buildSizeCard(
                           size: 4,
-                          title: '4×4 Boxes',
-                          subtitle: '5×5 Dots • Standard',
+                          title: '4×4 Box',
                         ),
                         const SizedBox(width: 8),
                         _buildSizeCard(
                           size: 5,
-                          title: '5×5 Boxes',
-                          subtitle: '6×6 Dots • Strategic',
+                          title: '5×5 Box',
                         ),
                       ],
                     ),
@@ -478,9 +525,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   child: Text(
-                    _selectedMode == GameMode.online
-                        ? (_selectedRole == OnlineRole.host ? 'Create & Start Room' : 'Join Room')
-                        : 'Start Match',
+                    'Start Match',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
@@ -638,7 +683,6 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildRoleSegment({
     required OnlineRole role,
     required String label,
-    required Color activeColor,
   }) {
     final isSelected = _selectedRole == role;
     return Expanded(
@@ -662,10 +706,14 @@ class _HomeScreenState extends State<HomeScreen> {
           duration: const Duration(milliseconds: 150),
           height: 40,
           decoration: BoxDecoration(
-            color: isSelected ? activeColor.withValues(alpha: 0.1) : AppTheme.background,
+            color: isSelected
+                ? (AppTheme.isDark ? const Color(0xFF262626) : const Color(0xFF0F172A))
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: isSelected ? activeColor : AppTheme.border,
+              color: isSelected
+                  ? (AppTheme.isDark ? Colors.white : const Color(0xFF0F172A))
+                  : AppTheme.border,
               width: isSelected ? 1.5 : 1.0,
             ),
           ),
@@ -673,9 +721,9 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Text(
             label,
             style: GoogleFonts.plusJakartaSans(
-              fontSize: 12,
+              fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: isSelected ? activeColor : AppTheme.textSecondary,
+              color: isSelected ? Colors.white : AppTheme.textSecondary,
             ),
           ),
         ),
@@ -686,7 +734,6 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildSizeCard({
     required int size,
     required String title,
-    required String subtitle,
   }) {
     final isSelected = _selectedGridSize == size;
     return Expanded(
@@ -698,8 +745,8 @@ class _HomeScreenState extends State<HomeScreen> {
         },
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          height: 84,
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+          height: 52,
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
           decoration: BoxDecoration(
             color: AppTheme.surface,
             borderRadius: BorderRadius.circular(14),
@@ -717,32 +764,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   ]
                 : null,
           ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Text(
-                title,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.textPrimary,
-                ),
-                maxLines: 1,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                subtitle,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w500,
-                  color: AppTheme.textSecondary,
-                ),
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
+          alignment: Alignment.center,
+          child: Text(
+            title,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.textPrimary,
+            ),
+            maxLines: 1,
           ),
         ),
       ),

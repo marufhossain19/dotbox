@@ -68,9 +68,9 @@ class _SettingsSheetState extends State<SettingsSheet> {
         currentP1Init == currentP2Init;
 
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: AppTheme.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomInset),
       constraints: BoxConstraints(
@@ -103,7 +103,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.close, size: 20, color: AppTheme.textSecondary),
+                icon: Icon(Icons.close, size: 20, color: AppTheme.textSecondary),
                 onPressed: () {
                   _saveSettings();
                   Navigator.of(context).pop();
@@ -221,6 +221,49 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     ],
                   ),
                   const SizedBox(height: 20),
+
+                  // Dark Mode Setting
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.background,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppTheme.border, width: 1),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              _settings.isDarkMode ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+                              color: AppTheme.textPrimary,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              'Pure Black Dark Mode',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Switch(
+                          value: _settings.isDarkMode,
+                          activeThumbColor: AppTheme.textPrimary,
+                          activeTrackColor: AppTheme.border,
+                          onChanged: (val) async {
+                            await _settings.setDarkMode(val);
+                            setState(() {});
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
 
                   // Sound Setting
                   Container(
@@ -350,11 +393,11 @@ class _SettingsSheetState extends State<SettingsSheet> {
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppTheme.border, width: 1),
+          borderSide: BorderSide(color: AppTheme.border, width: 1),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppTheme.textPrimary, width: 1.5),
+          borderSide: BorderSide(color: AppTheme.textPrimary, width: 1.5),
         ),
       ),
     );

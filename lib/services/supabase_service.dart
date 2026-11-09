@@ -105,10 +105,18 @@ class SupabaseService {
 
       bool matchStarted = false;
 
+      Map<String, dynamic> extractData(Map<String, dynamic> payload) {
+        if (payload['payload'] is Map<String, dynamic>) {
+          return payload['payload'] as Map<String, dynamic>;
+        }
+        return payload;
+      }
+
       // 1. Listen for moves
       channel.onBroadcast(event: 'move', callback: (payload) {
-        final lineKey = payload['lineKey'] as String?;
-        final player = payload['player'] as int? ?? 1;
+        final data = extractData(payload);
+        final lineKey = data['lineKey'] as String?;
+        final player = data['player'] as int? ?? 1;
         if (lineKey != null) {
           onRemoteMove?.call(lineKey, player);
         }
@@ -116,9 +124,10 @@ class SupabaseService {
 
       // 2. Listen for room config from Host
       channel.onBroadcast(event: 'room_config', callback: (payload) {
-        final hostGridSize = payload['gridSize'] as int? ?? gridSize;
-        final hostName = payload['hostName'] as String? ?? 'Host';
-        final hostInitial = payload['hostInitial'] as String? ?? 'A';
+        final data = extractData(payload);
+        final hostGridSize = data['gridSize'] as int? ?? gridSize;
+        final hostName = data['hostName'] as String? ?? 'Host';
+        final hostInitial = data['hostInitial'] as String? ?? 'A';
 
         if (role == 'join') {
           _joinVerificationTimer?.cancel();
@@ -142,8 +151,9 @@ class SupabaseService {
 
       // 3. Listen for joiner acknowledgment
       channel.onBroadcast(event: 'joiner_ready', callback: (payload) {
-        final joinerName = payload['joinerName'] as String? ?? 'Player 2';
-        final joinerInitial = payload['joinerInitial'] as String? ?? 'B';
+        final data = extractData(payload);
+        final joinerName = data['joinerName'] as String? ?? 'Player 2';
+        final joinerInitial = data['joinerInitial'] as String? ?? 'B';
 
         if (role == 'host' && !matchStarted) {
           matchStarted = true;
@@ -163,7 +173,8 @@ class SupabaseService {
       });
 
       channel.onBroadcast(event: 'rematch_accept', callback: (payload) {
-        final newSize = payload['gridSize'] as int? ?? gridSize;
+        final data = extractData(payload);
+        final newSize = data['gridSize'] as int? ?? gridSize;
         onRematchAccepted?.call(newSize);
       });
 

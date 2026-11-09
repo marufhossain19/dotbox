@@ -13,6 +13,7 @@ class SettingsService extends ChangeNotifier {
   String _p2Initial = 'B';
   int _turnTimerSeconds = 0; // 0 = Off, 15, 30
   bool _hasCompletedOnboarding = false;
+  bool _isDarkMode = false;
 
   String get p1Name => _p1Name.trim().isEmpty ? 'Player 1' : _p1Name.trim();
   String get p2Name => _p2Name.trim().isEmpty ? 'Player 2' : _p2Name.trim();
@@ -21,6 +22,7 @@ class SettingsService extends ChangeNotifier {
   int get turnTimerSeconds => _turnTimerSeconds;
   bool get isSoundMuted => SoundService().isMuted;
   bool get hasCompletedOnboarding => _hasCompletedOnboarding;
+  bool get isDarkMode => _isDarkMode;
 
   bool get hasInitialCollision => p1Initial == p2Initial;
 
@@ -39,7 +41,19 @@ class SettingsService extends ChangeNotifier {
     _p2Initial = prefs.getString('p2_initial') ?? 'B';
     _turnTimerSeconds = prefs.getInt('turn_timer_sec') ?? 0;
     _hasCompletedOnboarding = prefs.getBool('has_completed_onboarding') ?? false;
+    _isDarkMode = prefs.getBool('is_dark_mode') ?? false;
     notifyListeners();
+  }
+
+  Future<void> setDarkMode(bool isDark) async {
+    _isDarkMode = isDark;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('is_dark_mode', _isDarkMode);
+    notifyListeners();
+  }
+
+  Future<void> toggleDarkMode() async {
+    await setDarkMode(!_isDarkMode);
   }
 
   Future<void> completeOnboarding(String name) async {
