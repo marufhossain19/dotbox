@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:confetti/confetti.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../constants/app_theme.dart';
 import '../models/game_models.dart';
@@ -11,6 +12,15 @@ import '../services/sound_service.dart';
 import '../services/supabase_service.dart';
 import '../widgets/post_match_dialog.dart';
 import '../widgets/settings_sheet.dart';
+
+enum OnlineMatchState {
+  waitingForOpponent,
+  connecting,
+  ready,
+  playing,
+  roomNotFound,
+  roomFull,
+}
 
 class GameScreen extends StatefulWidget {
   final GameMode gameMode;
@@ -38,6 +48,14 @@ class _GameScreenState extends State<GameScreen> {
   final SupabaseService _supabase = SupabaseService();
 
   late ConfettiController _confettiController;
+
+  // Dynamic synchronized game & player identity state
+  late int _effectiveGridSize;
+  late String _p1DisplayName;
+  late String _p2DisplayName;
+  late String _p1DisplayInitial;
+  late String _p2DisplayInitial;
+  OnlineMatchState _onlineMatchState = OnlineMatchState.playing;
 
   // Game state
   int _currentPlayer = 1; // 1 = P1, 2 = P2 / AI
@@ -72,6 +90,18 @@ class _GameScreenState extends State<GameScreen> {
     super.initState();
     _confettiController = ConfettiController(duration: const Duration(seconds: 3));
 
+    _effectiveGridSize = widget.gridSize;
+    _p1DisplayName = _settings.p1Name;
+    _p2DisplayName = widget.gameMode == GameMode.ai ? 'AI Engine' : _settings.p2Name;
+    _p1DisplayInitial = _settings.resolvedInitial(1);
+    _p2DisplayInitial = _settings.resolvedInitial(2);
+
+    if (widget.gameMode == GameMode.online) {
+      _onlineMatchState = widget.onlineRole == OnlineRole.host
+          ? OnlineMatchState.waitingForOpponent
+          : OnlineMatchState.connecting;
+    }
+
     _initOnlineOrLocal();
     _resetTurnTimer();
 
@@ -100,17 +130,58 @@ class _GameScreenState extends State<GameScreen> {
   void _initOnlineOrLocal() {
     if (widget.gameMode == GameMode.online && widget.roomCode != null) {
       final myName = widget.onlineRole == OnlineRole.host ? _settings.p1Name : _settings.p2Name;
+      final myInitial = widget.onlineRole == OnlineRole.host
+          ? _settings.resolvedInitial(1)
+          : _settings.resolvedInitial(2);
       final myRole = widget.onlineRole == OnlineRole.host ? 'host' : 'join';
+
+      _supabase.onConnectionStatusChanged = (status) {
+        if (!mounted) return;
+        setState(() {
+          _connectionStatus = status;
+        });
+      };
+
+      _supabase.onRoomNotFound = () {
+        if (!mounted) return;
+        setState(() {
+          _onlineMatchState = OnlineMatchState.roomNotFound;
+        });
+      };
+
+      _supabase.onRoomFull = () {
+        if (!mounted) return;
+        setState(() {
+          _onlineMatchState = OnlineMatchState.roomFull;
+        });
+      };
+
+      _supabase.onMatchReady = (config) {
+        if (!mounted) return;
+        setState(() {
+          _effectiveGridSize = config.gridSize;
+          _p1DisplayName = config.hostName;
+          _p1DisplayInitial = config.hostInitial;
+          _p2DisplayName = config.joinerName;
+          _p2DisplayInitial = config.joinerInitial;
+          _isOpponentOnline = true;
+          _onlineMatchState = OnlineMatchState.ready;
+          _currentPlayer = 1; // Host always starts
+        });
+        _sound.playBoxCapture();
+        Future.delayed(const Duration(milliseconds: 1100), () {
+          if (mounted) {
+            setState(() {
+              _onlineMatchState = OnlineMatchState.playing;
+            });
+          }
+        });
+      };
 
       _supabase.onRemoteMove = (lineKey, player) {
         if (!mounted || _isGameOver) return;
         final parsed = LineKey.parse(lineKey);
         _applyMove(parsed, player, isRemote: true);
-      };
-
-      _supabase.onRemoteRestart = (size) {
-        if (!mounted) return;
-        _resetMatch();
       };
 
       _supabase.onOpponentPresenceChanged = (isOnline) {
@@ -126,19 +197,129 @@ class _GameScreenState extends State<GameScreen> {
         }
       };
 
-      _supabase.onConnectionStatusChanged = (status) {
+      _supabase.onRematchRequested = () {
         if (!mounted) return;
+        _showOpponentRematchRequestDialog();
+      };
+
+      _supabase.onRematchAccepted = (gridSize) {
+        if (!mounted) return;
+        Navigator.of(context, rootNavigator: true).popUntil(
+          (route) => route.isFirst || route is MaterialPageRoute,
+        );
         setState(() {
-          _connectionStatus = status;
+          _effectiveGridSize = gridSize;
         });
+        _resetMatch();
+      };
+
+      _supabase.onOpponentForfeit = () {
+        if (!mounted || _isGameOver) return;
+        _handleOpponentForfeit();
       };
 
       _supabase.joinRoom(
         roomCode: widget.roomCode!,
         playerName: myName,
+        playerInitial: myInitial,
         role: myRole,
+        gridSize: widget.gridSize,
       );
     }
+  }
+
+  void _handleOpponentForfeit() {
+    if (_isGameOver) return;
+    _turnCountdownTimer?.cancel();
+    _disconnectTimer?.cancel();
+
+    final myPlayerNum = widget.onlineRole == OnlineRole.host ? 1 : 2;
+    for (int r = 0; r < _effectiveGridSize; r++) {
+      for (int c = 0; c < _effectiveGridSize; c++) {
+        final key = '${r}_$c';
+        if (!_capturedBoxes.containsKey(key)) {
+          _capturedBoxes[key] = myPlayerNum;
+        }
+      }
+    }
+
+    _handleMatchEnd(isAbandonment: true);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          widget.onlineRole == OnlineRole.host
+              ? '$_p2DisplayName has forfeited. You win!'
+              : '$_p1DisplayName has forfeited. You win!',
+        ),
+        backgroundColor: AppTheme.textPrimary,
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  void _showOpponentRematchRequestDialog() {
+    final opponentName = widget.onlineRole == OnlineRole.host ? _p2DisplayName : _p1DisplayName;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: AppTheme.border),
+        ),
+        title: Row(
+          children: [
+            const Icon(Icons.refresh_rounded, color: AppTheme.p1Primary),
+            const SizedBox(width: 8),
+            Text(
+              'Rematch Proposed',
+              style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          '$opponentName has proposed a rematch on a fresh $_effectiveGridSize×$_effectiveGridSize board!',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 14,
+            color: AppTheme.textSecondary,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(
+              'Decline',
+              style: GoogleFonts.plusJakartaSans(
+                color: AppTheme.textSecondary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _supabase.broadcastRematchAccept(gridSize: _effectiveGridSize);
+              _resetMatch();
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.textPrimary,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: Text(
+              'Accept Rematch',
+              style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _startOpponentDisconnectCountdown() {
@@ -176,8 +357,8 @@ class _GameScreenState extends State<GameScreen> {
 
     // Award all remaining boxes to current online player
     final myPlayerNum = widget.onlineRole == OnlineRole.host ? 1 : 2;
-    for (int r = 0; r < widget.gridSize; r++) {
-      for (int c = 0; c < widget.gridSize; c++) {
+    for (int r = 0; r < _effectiveGridSize; r++) {
+      for (int c = 0; c < _effectiveGridSize; c++) {
         final key = '${r}_$c';
         if (!_capturedBoxes.containsKey(key)) {
           _capturedBoxes[key] = myPlayerNum;
@@ -200,6 +381,9 @@ class _GameScreenState extends State<GameScreen> {
       _isGameOver = false;
       _isAiThinking = false;
       _isOpponentOnline = true;
+      if (widget.gameMode == GameMode.online) {
+        _onlineMatchState = OnlineMatchState.playing;
+      }
     });
     _cancelOpponentDisconnectCountdown();
     _resetTurnTimer();
@@ -432,7 +616,7 @@ class _GameScreenState extends State<GameScreen> {
   void _handleTurnTimeout() {
     if (_isGameOver) return;
     final move = AiEngine.chooseMove(
-      gridSize: widget.gridSize,
+      gridSize: _effectiveGridSize,
       claimedLines: _claimedLines.keys.toSet(),
       difficulty: AiDifficulty.tactical,
     );
@@ -445,6 +629,7 @@ class _GameScreenState extends State<GameScreen> {
     if (_isGameOver) return true;
     if (widget.gameMode == GameMode.ai && _currentPlayer == 2) return true;
     if (widget.gameMode == GameMode.online) {
+      if (_onlineMatchState != OnlineMatchState.playing) return true;
       final myPlayerNum = widget.onlineRole == OnlineRole.host ? 1 : 2;
       if (_currentPlayer != myPlayerNum) return true;
       if (!_isOpponentOnline) return true;
@@ -462,10 +647,6 @@ class _GameScreenState extends State<GameScreen> {
       _supabase.broadcastMove(
         lineKey: line.key,
         player: _currentPlayer,
-        p1Name: _settings.p1Name,
-        p2Name: _settings.p2Name,
-        p1Initial: _settings.resolvedInitial(1),
-        p2Initial: _settings.resolvedInitial(2),
       );
     }
   }
@@ -483,7 +664,7 @@ class _GameScreenState extends State<GameScreen> {
     });
 
     // Check newly completed boxes
-    final adjacentBoxes = AiEngine.getAdjacentBoxes(line, widget.gridSize);
+    final adjacentBoxes = AiEngine.getAdjacentBoxes(line, _effectiveGridSize);
     final newlyCompleted = <BoxCoord>[];
 
     for (final box in adjacentBoxes) {
@@ -504,7 +685,7 @@ class _GameScreenState extends State<GameScreen> {
       ),
     );
 
-    final totalBoxes = widget.gridSize * widget.gridSize;
+    final totalBoxes = _effectiveGridSize * _effectiveGridSize;
     if (_capturedBoxes.length >= totalBoxes) {
       _handleMatchEnd();
       return;
@@ -541,7 +722,7 @@ class _GameScreenState extends State<GameScreen> {
     Future.delayed(Duration(milliseconds: delay), () {
       if (!mounted || _isGameOver || _currentPlayer != 2) return;
       final aiMove = AiEngine.chooseMove(
-        gridSize: widget.gridSize,
+        gridSize: _effectiveGridSize,
         claimedLines: _claimedLines.keys.toSet(),
         difficulty: widget.aiDifficulty,
       );
@@ -577,19 +758,32 @@ class _GameScreenState extends State<GameScreen> {
         context: context,
         barrierDismissible: false,
         builder: (context) => PostMatchDialog(
-          p1Name: _settings.p1Name,
-          p2Name: widget.gameMode == GameMode.ai ? 'AI Engine' : _settings.p2Name,
+          p1Name: _p1DisplayName,
+          p2Name: _p2DisplayName,
           p1Score: p1Score,
           p2Score: p2Score,
           totalMoves: _claimedLines.length,
           onPlayAgain: () {
             if (widget.gameMode == GameMode.online) {
-              _supabase.broadcastRestart(gridSize: widget.gridSize);
+              Navigator.of(context).pop();
+              _supabase.broadcastRematchRequest();
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Rematch proposed! Waiting for opponent to accept...'),
+                  duration: Duration(seconds: 4),
+                ),
+              );
+            } else {
+              _resetMatch();
             }
-            _resetMatch();
           },
           onBackToHome: () {
-            Navigator.of(context).pop();
+            if (widget.gameMode == GameMode.online) {
+              _supabase.broadcastForfeit();
+              _supabase.leaveCurrentRoom();
+            }
+            Navigator.of(context).pop(); // dismiss dialog
+            Navigator.of(context).pop(); // exit to home
           },
         ),
       );
@@ -635,11 +829,11 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   void _giveHint() {
-    if (_isBoardLocked || _claimedLines.length == 2 * widget.gridSize * (widget.gridSize + 1)) {
+    if (_isBoardLocked || _claimedLines.length == 2 * _effectiveGridSize * (_effectiveGridSize + 1)) {
       return;
     }
     final hint = AiEngine.chooseMove(
-      gridSize: widget.gridSize,
+      gridSize: _effectiveGridSize,
       claimedLines: _claimedLines.keys.toSet(),
       difficulty: AiDifficulty.tactical,
     );
@@ -659,6 +853,10 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Future<bool> _showLeaveDialog() async {
+    final isOnlineActive = widget.gameMode == GameMode.online &&
+        _onlineMatchState == OnlineMatchState.playing &&
+        !_isGameOver;
+
     final shouldLeave = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -668,7 +866,7 @@ class _GameScreenState extends State<GameScreen> {
           side: const BorderSide(color: AppTheme.border),
         ),
         title: Text(
-          'Leave Match?',
+          isOnlineActive ? 'Leave & Forfeit Match?' : 'Leave Match?',
           style: GoogleFonts.plusJakartaSans(
             fontWeight: FontWeight.w800,
             fontSize: 18,
@@ -676,7 +874,9 @@ class _GameScreenState extends State<GameScreen> {
           ),
         ),
         content: Text(
-          'Your current game progress will be abandoned.',
+          isOnlineActive
+              ? 'Leaving now will forfeit the game to your opponent.'
+              : 'Your match progress will be lost. Are you sure you want to exit?',
           style: GoogleFonts.plusJakartaSans(
             fontSize: 14,
             color: AppTheme.textSecondary,
@@ -694,7 +894,13 @@ class _GameScreenState extends State<GameScreen> {
             ),
           ),
           ElevatedButton(
-            onPressed: () => Navigator.of(context).pop(true),
+            onPressed: () {
+              if (isOnlineActive) {
+                _supabase.broadcastForfeit();
+                _supabase.leaveCurrentRoom();
+              }
+              Navigator.of(context).pop(true);
+            },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.p2Primary,
               foregroundColor: Colors.white,
@@ -704,7 +910,7 @@ class _GameScreenState extends State<GameScreen> {
               ),
             ),
             child: Text(
-              'Leave Match',
+              isOnlineActive ? 'Forfeit' : 'Leave Match',
               style: GoogleFonts.plusJakartaSans(
                 fontWeight: FontWeight.w700,
               ),
@@ -720,19 +926,22 @@ class _GameScreenState extends State<GameScreen> {
   Widget build(BuildContext context) {
     final p1Score = _capturedBoxes.values.where((p) => p == 1).length;
     final p2Score = _capturedBoxes.values.where((p) => p == 2).length;
-    final totalBoxes = widget.gridSize * widget.gridSize;
+    final totalBoxes = _effectiveGridSize * _effectiveGridSize;
     final boxesLeft = totalBoxes - _capturedBoxes.length;
 
-    final p2DisplayName =
-        widget.gameMode == GameMode.ai ? 'AI Engine' : _settings.p2Name;
+    final isOnlineLobby = widget.gameMode == GameMode.online &&
+        _onlineMatchState != OnlineMatchState.playing;
 
     return PopScope(
-      canPop: _claimedLines.isEmpty || _isGameOver,
+      canPop: _claimedLines.isEmpty || _isGameOver || isOnlineLobby,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
         final navigator = Navigator.of(context);
         final shouldLeave = await _showLeaveDialog();
         if (shouldLeave && mounted) {
+          if (widget.gameMode == GameMode.online) {
+            _supabase.leaveCurrentRoom();
+          }
           navigator.pop();
         }
       },
@@ -746,116 +955,120 @@ class _GameScreenState extends State<GameScreen> {
                   // Top Match Bar
                   _buildTopMatchBar(),
 
-                  // Scoreboard
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                    child: _buildScoreboard(
-                      p1Score: p1Score,
-                      p2Score: p2Score,
-                      totalBoxes: totalBoxes,
-                      p2DisplayName: p2DisplayName,
-                    ),
-                  ),
-
-                  // Boxes Left & Active Player Move Banner (Image 1 reference)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                    child: _buildBoxesLeftCard(
-                      boxesLeft: boxesLeft,
-                      totalBoxes: totalBoxes,
-                      p1Score: p1Score,
-                      p2Score: p2Score,
-                      p2DisplayName: p2DisplayName,
-                    ),
-                  ),
-
-                  // Offline / Connection Issue Alert Banner
-                  if (widget.gameMode == GameMode.online)
+                  if (isOnlineLobby)
+                    Expanded(child: _buildOnlineLobbyView())
+                  else ...[
+                    // Scoreboard
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
-                      child: _buildOnlineStatusBanner(),
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                      child: _buildScoreboard(
+                        p1Score: p1Score,
+                        p2Score: p2Score,
+                        totalBoxes: totalBoxes,
+                        p2DisplayName: _p2DisplayName,
+                      ),
                     ),
 
-                  // Center Game Board Area
-                  Expanded(
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20.0),
-                        child: AspectRatio(
-                          aspectRatio: 1.0,
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 250),
-                            decoration: BoxDecoration(
-                              color: AppTheme.surface,
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: _currentPlayer == 1
-                                    ? AppTheme.p1Accent.withValues(alpha: 0.55)
-                                    : AppTheme.p2Accent.withValues(alpha: 0.55),
-                                width: 2.0,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: (_currentPlayer == 1
-                                          ? AppTheme.p1Primary
-                                          : AppTheme.p2Primary)
-                                      .withValues(alpha: 0.08),
-                                  blurRadius: 18,
-                                  offset: const Offset(0, 6),
+                    // Boxes Left & Active Player Move Banner (Image 1 reference)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                      child: _buildBoxesLeftCard(
+                        boxesLeft: boxesLeft,
+                        totalBoxes: totalBoxes,
+                        p1Score: p1Score,
+                        p2Score: p2Score,
+                        p2DisplayName: _p2DisplayName,
+                      ),
+                    ),
+
+                    // Offline / Connection Issue Alert Banner
+                    if (widget.gameMode == GameMode.online)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+                        child: _buildOnlineStatusBanner(),
+                      ),
+
+                    // Center Game Board Area
+                    Expanded(
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(20.0),
+                          child: AspectRatio(
+                            aspectRatio: 1.0,
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 250),
+                              decoration: BoxDecoration(
+                                color: AppTheme.surface,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: _currentPlayer == 1
+                                      ? AppTheme.p1Accent.withValues(alpha: 0.55)
+                                      : AppTheme.p2Accent.withValues(alpha: 0.55),
+                                  width: 2.0,
                                 ),
-                              ],
-                            ),
-                            child: LayoutBuilder(
-                              builder: (context, constraints) {
-                                return GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onPanDown: (details) {
-                                    _handleTouch(
-                                        details.localPosition, constraints.biggest);
-                                  },
-                                  onPanUpdate: (details) {
-                                    _handleTouch(
-                                        details.localPosition, constraints.biggest);
-                                  },
-                                  onPanEnd: (_) {
-                                    if (_previewLine != null) {
-                                      _onLineSelected(_previewLine!);
-                                    }
-                                  },
-                                  onPanCancel: () {
-                                    setState(() {
-                                      _previewLine = null;
-                                    });
-                                  },
-                                  onTapUp: (details) {
-                                    _handleTouch(
-                                        details.localPosition, constraints.biggest);
-                                    if (_previewLine != null) {
-                                      _onLineSelected(_previewLine!);
-                                    }
-                                  },
-                                  child: CustomPaint(
-                                    size: constraints.biggest,
-                                    painter: _BoardPainter(
-                                      gridSize: widget.gridSize,
-                                      claimedLines: _claimedLines,
-                                      capturedBoxes: _capturedBoxes,
-                                      previewLine: _previewLine,
-                                      hintLine: _hintLine,
-                                      lastPlayedLineKey: _lastPlayedLineKey,
-                                      activePlayer: _currentPlayer,
-                                      p1Initial: _settings.resolvedInitial(1),
-                                      p2Initial: _settings.resolvedInitial(2),
-                                    ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: (_currentPlayer == 1
+                                            ? AppTheme.p1Primary
+                                            : AppTheme.p2Primary)
+                                        .withValues(alpha: 0.08),
+                                    blurRadius: 18,
+                                    offset: const Offset(0, 6),
                                   ),
-                                );
-                              },
+                                ],
+                              ),
+                              child: LayoutBuilder(
+                                builder: (context, constraints) {
+                                  return GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onPanDown: (details) {
+                                      _handleTouch(
+                                          details.localPosition, constraints.biggest);
+                                    },
+                                    onPanUpdate: (details) {
+                                      _handleTouch(
+                                          details.localPosition, constraints.biggest);
+                                    },
+                                    onPanEnd: (_) {
+                                      if (_previewLine != null) {
+                                        _onLineSelected(_previewLine!);
+                                      }
+                                    },
+                                    onPanCancel: () {
+                                      setState(() {
+                                        _previewLine = null;
+                                      });
+                                    },
+                                    onTapUp: (details) {
+                                      _handleTouch(
+                                          details.localPosition, constraints.biggest);
+                                      if (_previewLine != null) {
+                                        _onLineSelected(_previewLine!);
+                                      }
+                                    },
+                                    child: CustomPaint(
+                                      size: constraints.biggest,
+                                      painter: _BoardPainter(
+                                        gridSize: _effectiveGridSize,
+                                        claimedLines: _claimedLines,
+                                        capturedBoxes: _capturedBoxes,
+                                        previewLine: _previewLine,
+                                        hintLine: _hintLine,
+                                        lastPlayedLineKey: _lastPlayedLineKey,
+                                        activePlayer: _currentPlayer,
+                                        p1Initial: _p1DisplayInitial,
+                                        p2Initial: _p2DisplayInitial,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -958,8 +1171,8 @@ class _GameScreenState extends State<GameScreen> {
         // Player 1 Card
         Expanded(
           child: _buildPlayerCard(
-            name: _settings.p1Name,
-            initial: _settings.resolvedInitial(1),
+            name: _p1DisplayName,
+            initial: _p1DisplayInitial,
             score: p1Score,
             color: AppTheme.p1Primary,
             fillColor: AppTheme.p1Fill,
@@ -971,8 +1184,8 @@ class _GameScreenState extends State<GameScreen> {
         // Player 2 / AI Card
         Expanded(
           child: _buildPlayerCard(
-            name: p2DisplayName,
-            initial: _settings.resolvedInitial(2),
+            name: _p2DisplayName,
+            initial: _p2DisplayInitial,
             score: p2Score,
             color: AppTheme.p2Primary,
             fillColor: AppTheme.p2Fill,
@@ -999,11 +1212,12 @@ class _GameScreenState extends State<GameScreen> {
     } else if (widget.gameMode == GameMode.online) {
       final isMyTurn = (widget.onlineRole == OnlineRole.host && _currentPlayer == 1) ||
           (widget.onlineRole == OnlineRole.join && _currentPlayer == 2);
-      moveText = isMyTurn ? 'Your Move' : 'Waiting for Move';
+      final activePlayerName = _currentPlayer == 1 ? _p1DisplayName : _p2DisplayName;
+      moveText = isMyTurn ? 'Your Move' : "$activePlayerName's Move";
     } else if (widget.gameMode == GameMode.ai && (_currentPlayer == 2 || _isAiThinking)) {
       moveText = 'AI Thinking...';
     } else {
-      moveText = isP1Active ? "${_settings.p1Name}'s Move" : "$p2DisplayName's Move";
+      moveText = isP1Active ? "$_p1DisplayName's Move" : "$_p2DisplayName's Move";
     }
 
     final activeColor = isP1Active ? AppTheme.p1Primary : AppTheme.p2Primary;
@@ -1261,15 +1475,15 @@ class _GameScreenState extends State<GameScreen> {
 
     final padding = boardSize.width * 0.08;
     final gridWidth = boardSize.width - (padding * 2);
-    final step = gridWidth / widget.gridSize;
+    final step = gridWidth / _effectiveGridSize;
 
     LineKey? closest;
     double minDistance = 28.0; // 28px hit radius
 
     // 1. Check Horizontal lines: (gridSize + 1) rows, gridSize cols
-    for (int r = 0; r <= widget.gridSize; r++) {
+    for (int r = 0; r <= _effectiveGridSize; r++) {
       final y = padding + r * step;
-      for (int c = 0; c < widget.gridSize; c++) {
+      for (int c = 0; c < _effectiveGridSize; c++) {
         final key = 'h_${r}_$c';
         if (_claimedLines.containsKey(key)) continue;
 
@@ -1293,10 +1507,10 @@ class _GameScreenState extends State<GameScreen> {
     }
 
     // 2. Check Vertical lines: gridSize rows, (gridSize + 1) cols
-    for (int r = 0; r < widget.gridSize; r++) {
+    for (int r = 0; r < _effectiveGridSize; r++) {
       final y1 = padding + r * step;
       final y2 = y1 + step;
-      for (int c = 0; c <= widget.gridSize; c++) {
+      for (int c = 0; c <= _effectiveGridSize; c++) {
         final key = 'v_${r}_$c';
         if (_claimedLines.containsKey(key)) continue;
 
@@ -1324,7 +1538,379 @@ class _GameScreenState extends State<GameScreen> {
       });
     }
   }
+
+  Widget _buildOnlineLobbyView() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24.0),
+        child: Container(
+          padding: const EdgeInsets.all(26),
+          decoration: BoxDecoration(
+            color: AppTheme.surface,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppTheme.border),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 20,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_onlineMatchState == OnlineMatchState.waitingForOpponent) ...[
+                // Host Waiting Lobby
+                Container(
+                  width: 58,
+                  height: 58,
+                  decoration: BoxDecoration(
+                    color: AppTheme.p1Fill,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AppTheme.p1Accent),
+                  ),
+                  child: const Icon(
+                    Icons.wifi_tethering_rounded,
+                    color: AppTheme.p1Primary,
+                    size: 30,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Waiting for Opponent',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Share this 4-digit code with your friend to connect:',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    color: AppTheme.textSecondary,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 18),
+
+                // Room Code Box
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.background,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppTheme.border, width: 1.5),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        widget.roomCode ?? '----',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 6.0,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      IconButton(
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: widget.roomCode ?? ''));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Room code copied to clipboard!'),
+                              duration: Duration(seconds: 1),
+                            ),
+                          );
+                        },
+                        tooltip: 'Copy Code',
+                        icon: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: AppTheme.surface,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppTheme.border),
+                          ),
+                          child: const Icon(Icons.copy_rounded, size: 18),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Match details chip
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.background,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppTheme.border),
+                  ),
+                  child: Text(
+                    '$_effectiveGridSize×$_effectiveGridSize Boxes (${_effectiveGridSize + 1}×${_effectiveGridSize + 1} Dots) • Host: $_p1DisplayName',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                // Pulsing indicator
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation(AppTheme.p1Primary),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Listening for Player 2 to join...',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.p1Primary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+
+                // Leave Room Button
+                TextButton(
+                  onPressed: () {
+                    _supabase.leaveCurrentRoom();
+                    Navigator.of(context).pop();
+                  },
+                  child: Text(
+                    'Cancel & Leave Room',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.p2Primary,
+                    ),
+                  ),
+                ),
+              ] else if (_onlineMatchState == OnlineMatchState.connecting) ...[
+                // Joiner Connecting
+                const SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 3,
+                    valueColor: AlwaysStoppedAnimation(AppTheme.p2Primary),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  'Connecting to Room ${widget.roomCode}',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Verifying Host and establishing Realtime synchronization...',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    color: AppTheme.textSecondary,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                TextButton(
+                  onPressed: () {
+                    _supabase.leaveCurrentRoom();
+                    Navigator.of(context).pop();
+                  },
+                  child: Text(
+                    'Cancel',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ),
+              ] else if (_onlineMatchState == OnlineMatchState.ready) ...[
+                // Match Ready Handshake Complete
+                Container(
+                  width: 58,
+                  height: 58,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDCFCE7),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0xFF86EFAC)),
+                  ),
+                  child: const Icon(
+                    Icons.check_circle_rounded,
+                    color: Color(0xFF16A34A),
+                    size: 32,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Opponent Connected!',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '$_p1DisplayName (Sky Blue) vs $_p2DisplayName (Bright Red)',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.p1Primary,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Board: $_effectiveGridSize×$_effectiveGridSize Boxes. Starting match now...',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              ] else if (_onlineMatchState == OnlineMatchState.roomNotFound) ...[
+                // Room Not Found
+                Container(
+                  width: 58,
+                  height: 58,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF2F2),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0xFFFCA5A5)),
+                  ),
+                  child: const Icon(
+                    Icons.search_off_rounded,
+                    color: AppTheme.p2Primary,
+                    size: 30,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Room Not Found',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'No active Host found for room code "${widget.roomCode}". Please ensure the Host has created the room first.',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    color: AppTheme.textSecondary,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                ElevatedButton(
+                  onPressed: () {
+                    _supabase.leaveCurrentRoom();
+                    Navigator.of(context).pop();
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.textPrimary,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                  ),
+                  child: Text(
+                    'Back to Home',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ] else if (_onlineMatchState == OnlineMatchState.roomFull) ...[
+                // Room Full
+                Container(
+                  width: 58,
+                  height: 58,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0xFFFCD34D)),
+                  ),
+                  child: const Icon(
+                    Icons.group_off_rounded,
+                    color: Color(0xFFD97706),
+                    size: 30,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Room is Full',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Room "${widget.roomCode}" already has 2 players engaged in a match.',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    color: AppTheme.textSecondary,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                ElevatedButton(
+                  onPressed: () {
+                    _supabase.leaveCurrentRoom();
+                    Navigator.of(context).pop();
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.textPrimary,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                  ),
+                  child: Text(
+                    'Back to Home',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
+
 
 class _BoardPainter extends CustomPainter {
   final int gridSize;

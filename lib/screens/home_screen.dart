@@ -25,10 +25,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   late TextEditingController _roomCodeCtrl;
 
+  String _lastGeneratedCode = '';
+
   @override
   void initState() {
     super.initState();
-    _roomCodeCtrl = TextEditingController(text: _generateRoomCode());
+    _lastGeneratedCode = _generateRoomCode();
+    _roomCodeCtrl = TextEditingController(text: _lastGeneratedCode);
   }
 
   @override
@@ -43,6 +46,19 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _onStartPressed() {
+    if (_selectedMode == GameMode.online) {
+      final code = _roomCodeCtrl.text.trim();
+      if (code.length < 4) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please enter a valid 4-digit room code.'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+        return;
+      }
+    }
+
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => GameScreen(
@@ -222,103 +238,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           const Divider(height: 1, color: AppTheme.border),
                           const SizedBox(height: 12),
 
-                          // 4-Digit Room Code
-                          Text(
-                            '4-Digit Room Code',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: _roomCodeCtrl,
-                                  keyboardType: TextInputType.number,
-                                  maxLength: 6,
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 2.0,
-                                    color: AppTheme.textPrimary,
-                                  ),
-                                  decoration: InputDecoration(
-                                    counterText: '',
-                                    filled: true,
-                                    fillColor: AppTheme.background,
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 10,
-                                    ),
-                                    enabledBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                      borderSide: const BorderSide(
-                                        color: AppTheme.border,
-                                        width: 1,
-                                      ),
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                      borderSide: const BorderSide(
-                                        color: AppTheme.textPrimary,
-                                        width: 1.5,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              IconButton(
-                                onPressed: () {
-                                  setState(() {
-                                    _roomCodeCtrl.text = _generateRoomCode();
-                                  });
-                                },
-                                tooltip: 'Generate New Code',
-                                icon: Container(
-                                  width: 38,
-                                  height: 38,
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.background,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(color: AppTheme.border),
-                                  ),
-                                  child: const Icon(Icons.refresh_rounded, size: 18),
-                                ),
-                                visualDensity: VisualDensity.compact,
-                              ),
-                              const SizedBox(width: 4),
-                              IconButton(
-                                onPressed: () {
-                                  Clipboard.setData(ClipboardData(text: _roomCodeCtrl.text));
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('Room code copied!'),
-                                      duration: Duration(seconds: 1),
-                                    ),
-                                  );
-                                },
-                                tooltip: 'Copy Code',
-                                icon: Container(
-                                  width: 38,
-                                  height: 38,
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.background,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(color: AppTheme.border),
-                                  ),
-                                  child: const Icon(Icons.copy_rounded, size: 18),
-                                ),
-                                visualDensity: VisualDensity.compact,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-
-                          // Role Selector
+                          // Role Selector First
                           Text(
                             'Your Role',
                             style: GoogleFonts.plusJakartaSans(
@@ -343,6 +263,162 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             ],
                           ),
+                          const SizedBox(height: 14),
+
+                          // 4-Digit Room Code
+                          Text(
+                            _selectedRole == OnlineRole.host
+                                ? 'Your 4-Digit Room Code'
+                                : 'Enter Host\'s 4-Digit Code',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _roomCodeCtrl,
+                                  keyboardType: TextInputType.number,
+                                  maxLength: 4,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 4.0,
+                                    color: AppTheme.textPrimary,
+                                  ),
+                                  decoration: InputDecoration(
+                                    counterText: '',
+                                    filled: true,
+                                    fillColor: AppTheme.background,
+                                    hintText: _selectedRole == OnlineRole.join ? '4821' : '',
+                                    hintStyle: GoogleFonts.plusJakartaSans(
+                                      color: AppTheme.textSecondary.withValues(alpha: 0.5),
+                                      letterSpacing: 4.0,
+                                    ),
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 10,
+                                    ),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                      borderSide: const BorderSide(
+                                        color: AppTheme.border,
+                                        width: 1,
+                                      ),
+                                    ),
+                                    focusedBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                      borderSide: const BorderSide(
+                                        color: AppTheme.textPrimary,
+                                        width: 1.5,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              if (_selectedRole == OnlineRole.host) ...[
+                                IconButton(
+                                  onPressed: () {
+                                    setState(() {
+                                      _lastGeneratedCode = _generateRoomCode();
+                                      _roomCodeCtrl.text = _lastGeneratedCode;
+                                    });
+                                  },
+                                  tooltip: 'Generate New Code',
+                                  icon: Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.background,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: AppTheme.border),
+                                    ),
+                                    child: const Icon(Icons.refresh_rounded, size: 18),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                const SizedBox(width: 4),
+                                IconButton(
+                                  onPressed: () {
+                                    Clipboard.setData(ClipboardData(text: _roomCodeCtrl.text));
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Room code copied!'),
+                                        duration: Duration(seconds: 1),
+                                      ),
+                                    );
+                                  },
+                                  tooltip: 'Copy Code',
+                                  icon: Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.background,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: AppTheme.border),
+                                    ),
+                                    child: const Icon(Icons.copy_rounded, size: 18),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ] else ...[
+                                IconButton(
+                                  onPressed: () async {
+                                    final data = await Clipboard.getData('text/plain');
+                                    if (data?.text != null && data!.text!.trim().isNotEmpty) {
+                                      setState(() {
+                                        _roomCodeCtrl.text = data.text!.trim().replaceAll(RegExp(r'\D'), '');
+                                      });
+                                    }
+                                  },
+                                  tooltip: 'Paste Code',
+                                  icon: Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.background,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: AppTheme.border),
+                                    ),
+                                    child: const Icon(Icons.paste_rounded, size: 18),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ],
+                            ],
+                          ),
+                          if (_selectedRole == OnlineRole.join) ...[
+                            const SizedBox(height: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: AppTheme.background,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: AppTheme.border),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.sync_rounded, size: 14, color: AppTheme.textSecondary),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'Board size will sync automatically from Host.',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 11,
+                                        color: AppTheme.textSecondary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -403,7 +479,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   child: Text(
                     _selectedMode == GameMode.online
-                        ? 'Connect & Start Room'
+                        ? (_selectedRole == OnlineRole.host ? 'Create & Start Room' : 'Join Room')
                         : 'Start Match',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 16,
@@ -570,6 +646,16 @@ class _HomeScreenState extends State<HomeScreen> {
         onTap: () {
           setState(() {
             _selectedRole = role;
+            if (role == OnlineRole.join) {
+              if (_roomCodeCtrl.text == _lastGeneratedCode) {
+                _roomCodeCtrl.clear();
+              }
+            } else {
+              if (_roomCodeCtrl.text.isEmpty) {
+                _lastGeneratedCode = _generateRoomCode();
+                _roomCodeCtrl.text = _lastGeneratedCode;
+              }
+            }
           });
         },
         child: AnimatedContainer(
