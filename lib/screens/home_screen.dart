@@ -392,10 +392,12 @@ class _HomeScreenState extends State<HomeScreen> {
                                       counterText: '',
                                       filled: true,
                                       fillColor: AppTheme.background,
-                                      hintText: 'e.g. 4821',
+                                      hintText: 'Enter Code',
                                       hintStyle: GoogleFonts.plusJakartaSans(
                                         color: AppTheme.textSecondary.withValues(alpha: 0.5),
-                                        letterSpacing: 4.0,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: 1.0,
                                       ),
                                       contentPadding: const EdgeInsets.symmetric(
                                         horizontal: 14,
