@@ -309,12 +309,15 @@ class _GameScreenState extends State<GameScreen> {
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.textPrimary,
-              foregroundColor: Colors.white,
+              foregroundColor: AppTheme.onPrimary,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
             child: Text(
               'Accept Rematch',
-              style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700),
+              style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.w700,
+                color: AppTheme.onPrimary,
+              ),
             ),
           ),
         ],
@@ -1847,7 +1850,7 @@ class _GameScreenState extends State<GameScreen> {
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.textPrimary,
-                    foregroundColor: Colors.white,
+                    foregroundColor: AppTheme.onPrimary,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -1858,6 +1861,7 @@ class _GameScreenState extends State<GameScreen> {
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
+                      color: AppTheme.onPrimary,
                     ),
                   ),
                 ),
@@ -1903,7 +1907,7 @@ class _GameScreenState extends State<GameScreen> {
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.textPrimary,
-                    foregroundColor: Colors.white,
+                    foregroundColor: AppTheme.onPrimary,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -1914,6 +1918,7 @@ class _GameScreenState extends State<GameScreen> {
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
+                      color: AppTheme.onPrimary,
                     ),
                   ),
                 ),

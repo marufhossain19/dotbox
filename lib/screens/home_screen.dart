@@ -518,7 +518,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   onPressed: _onStartPressed,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.textPrimary,
-                    foregroundColor: Colors.white,
+                    foregroundColor: AppTheme.onPrimary,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
@@ -529,6 +529,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
+                      color: AppTheme.onPrimary,
                     ),
                   ),
                 ),
@@ -589,7 +590,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Icon(
                     icon,
                     size: 22,
-                    color: isSelected ? Colors.white : AppTheme.textSecondary,
+                    color: isSelected ? AppTheme.onPrimary : AppTheme.textSecondary,
                   ),
                 ),
                 const SizedBox(width: 14),
@@ -628,8 +629,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     color: isSelected ? AppTheme.textPrimary : Colors.transparent,
                   ),
                   child: isSelected
-                      ? const Center(
-                          child: Icon(Icons.check, size: 12, color: Colors.white),
+                      ? Center(
+                          child: Icon(Icons.check, size: 12, color: AppTheme.onPrimary),
                         )
                       : null,
                 ),
@@ -672,7 +673,7 @@ class _HomeScreenState extends State<HomeScreen> {
             style: GoogleFonts.plusJakartaSans(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: isSelected ? Colors.white : AppTheme.textSecondary,
+              color: isSelected ? AppTheme.onPrimary : AppTheme.textSecondary,
             ),
           ),
         ),
@@ -706,15 +707,11 @@ class _HomeScreenState extends State<HomeScreen> {
           duration: const Duration(milliseconds: 150),
           height: 40,
           decoration: BoxDecoration(
-            color: isSelected
-                ? (AppTheme.isDark ? const Color(0xFF262626) : const Color(0xFF0F172A))
-                : Colors.transparent,
+            color: isSelected ? AppTheme.textPrimary : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: isSelected
-                  ? (AppTheme.isDark ? Colors.white : const Color(0xFF0F172A))
-                  : AppTheme.border,
-              width: isSelected ? 1.5 : 1.0,
+              color: isSelected ? AppTheme.textPrimary : AppTheme.border,
+              width: 1.5,
             ),
           ),
           alignment: Alignment.center,
@@ -723,7 +720,7 @@ class _HomeScreenState extends State<HomeScreen> {
             style: GoogleFonts.plusJakartaSans(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: isSelected ? Colors.white : AppTheme.textSecondary,
+              color: isSelected ? AppTheme.onPrimary : AppTheme.textSecondary,
             ),
           ),
         ),
@@ -748,10 +745,12 @@ class _HomeScreenState extends State<HomeScreen> {
           height: 52,
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
           decoration: BoxDecoration(
-            color: AppTheme.surface,
+            color: isSelected
+                ? (AppTheme.isDark ? const Color(0xFF1E1E1E) : AppTheme.surface)
+                : AppTheme.surface,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: isSelected ? AppTheme.textPrimary : AppTheme.border,
+              color: isSelected ? (AppTheme.isDark ? Colors.white : AppTheme.textPrimary) : AppTheme.border,
               width: isSelected ? 1.8 : 1.0,
             ),
             boxShadow: isSelected
@@ -770,7 +769,7 @@ class _HomeScreenState extends State<HomeScreen> {
             style: GoogleFonts.plusJakartaSans(
               fontSize: 14,
               fontWeight: FontWeight.w700,
-              color: AppTheme.textPrimary,
+              color: isSelected ? AppTheme.textPrimary : AppTheme.textSecondary,
             ),
             maxLines: 1,
           ),

@@ -17,6 +17,9 @@ class AppTheme {
       isDark ? const Color(0xFF262626) : const Color(0xFFE2E8F0);
   static Color get textPrimary =>
       isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+  // High-contrast foreground for text/icons rendered on top of textPrimary background
+  static Color get onPrimary =>
+      isDark ? const Color(0xFF000000) : const Color(0xFFFFFFFF);
   static Color get textSecondary =>
       isDark ? const Color(0xFFA1A1AA) : const Color(0xFF64748B);
   static Color get textMuted =>

@@ -324,7 +324,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppTheme.textPrimary,
-                foregroundColor: Colors.white,
+                foregroundColor: AppTheme.onPrimary,
                 elevation: 0,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
@@ -335,6 +335,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 style: GoogleFonts.plusJakartaSans(
                   fontWeight: FontWeight.w700,
                   fontSize: 15,
+                  color: AppTheme.onPrimary,
                 ),
               ),
             ),
@@ -429,7 +430,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
             style: GoogleFonts.plusJakartaSans(
               fontSize: 14,
               fontWeight: FontWeight.w700,
-              color: isSelected ? Colors.white : AppTheme.textSecondary,
+              color: isSelected ? AppTheme.onPrimary : AppTheme.textSecondary,
             ),
           ),
         ),

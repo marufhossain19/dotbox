@@ -38,7 +38,7 @@ class DotBoxLogo extends StatelessWidget {
     final effectiveSolidColor = solidBoxColor ??
         (appIconStyle ? Colors.white : AppTheme.textPrimary);
     final effectiveDashedColor = dashedColor ??
-        (appIconStyle ? const Color(0xFFA1A1AA) : AppTheme.textPrimary);
+        (appIconStyle ? const Color(0xFFA1A1AA) : (AppTheme.isDark ? const Color(0xFFA1A1AA) : const Color(0xFF94A3B8)));
     final effectiveBgColor = backgroundColor ??
         (appIconStyle ? Colors.black : Colors.transparent);
 

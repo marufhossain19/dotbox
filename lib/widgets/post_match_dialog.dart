@@ -178,7 +178,7 @@ class PostMatchDialog extends StatelessWidget {
                 },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.textPrimary,
-                  foregroundColor: Colors.white,
+                  foregroundColor: AppTheme.onPrimary,
                   elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
@@ -189,6 +189,7 @@ class PostMatchDialog extends StatelessWidget {
                   style: GoogleFonts.plusJakartaSans(
                     fontWeight: FontWeight.w700,
                     fontSize: 15,
+                    color: AppTheme.onPrimary,
                   ),
                 ),
               ),
