@@ -129,10 +129,9 @@ class _GameScreenState extends State<GameScreen> {
 
   void _initOnlineOrLocal() {
     if (widget.gameMode == GameMode.online && widget.roomCode != null) {
-      final myName = widget.onlineRole == OnlineRole.host ? _settings.p1Name : _settings.p2Name;
-      final myInitial = widget.onlineRole == OnlineRole.host
-          ? _settings.resolvedInitial(1)
-          : _settings.resolvedInitial(2);
+      // Both Host and Joiner represent themselves on their own device using their Player 1 profile
+      final myName = _settings.p1Name;
+      final myInitial = _settings.p1Initial;
       final myRole = widget.onlineRole == OnlineRole.host ? 'host' : 'join';
 
       _supabase.onConnectionStatusChanged = (status) {
@@ -158,12 +157,14 @@ class _GameScreenState extends State<GameScreen> {
 
       _supabase.onMatchReady = (config) {
         if (!mounted) return;
+        final initialCollision =
+            config.hostInitial.toUpperCase() == config.joinerInitial.toUpperCase();
         setState(() {
           _effectiveGridSize = config.gridSize;
           _p1DisplayName = config.hostName;
-          _p1DisplayInitial = config.hostInitial;
+          _p1DisplayInitial = initialCollision ? 'P1' : config.hostInitial;
           _p2DisplayName = config.joinerName;
-          _p2DisplayInitial = config.joinerInitial;
+          _p2DisplayInitial = initialCollision ? 'P2' : config.joinerInitial;
           _isOpponentOnline = true;
           _onlineMatchState = OnlineMatchState.ready;
           _currentPlayer = 1; // Host always starts
@@ -644,12 +645,14 @@ class _GameScreenState extends State<GameScreen> {
     if (_isBoardLocked) return;
     if (_claimedLines.containsKey(line.key)) return;
 
-    _applyMove(line, _currentPlayer);
+    // Capture the moving player BEFORE _applyMove mutates _currentPlayer
+    final movingPlayer = _currentPlayer;
+    _applyMove(line, movingPlayer);
 
     if (widget.gameMode == GameMode.online) {
       _supabase.broadcastMove(
         lineKey: line.key,
-        player: _currentPlayer,
+        player: movingPlayer,
       );
     }
   }
