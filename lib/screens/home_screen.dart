@@ -1,15 +1,17 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../constants/app_theme.dart';
 import '../models/game_models.dart';
 import '../services/settings_service.dart';
+import '../services/sound_service.dart';
 import '../widgets/dotbox_logo.dart';
+import '../widgets/ds_components.dart';
 import '../widgets/rules_dialog.dart';
 import '../widgets/settings_sheet.dart';
 import 'game_screen.dart';
 import 'splash_screen.dart';
+import 'stats_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -20,17 +22,20 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   GameMode _selectedMode = GameMode.ai;
-  AiDifficulty _selectedDifficulty = AiDifficulty.tactical;
+  late AiDifficulty _selectedDifficulty;
   OnlineRole _selectedRole = OnlineRole.host;
-  int _selectedGridSize = 3; // 3 = 3x3 boxes, 4 = 4x4, 5 = 5x5
+  late int _selectedGridSize;
 
   late TextEditingController _roomCodeCtrl;
-
+  final FocusNode _joinFocusNode = FocusNode();
   String _lastGeneratedCode = '';
+  String? _joinCodeError;
 
   @override
   void initState() {
     super.initState();
+    _selectedDifficulty = SettingsService().defaultDifficulty;
+    _selectedGridSize = SettingsService().defaultBoardSize;
     _lastGeneratedCode = _generateRoomCode();
     _roomCodeCtrl = TextEditingController(text: _lastGeneratedCode);
   }
@@ -38,6 +43,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _roomCodeCtrl.dispose();
+    _joinFocusNode.dispose();
     super.dispose();
   }
 
@@ -49,26 +55,47 @@ class _HomeScreenState extends State<HomeScreen> {
   void _onStartPressed() {
     if (_selectedMode == GameMode.online) {
       final code = _roomCodeCtrl.text.trim();
-      if (code.length < 4) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Please enter a valid 4-digit room code.'),
-            duration: Duration(seconds: 2),
-          ),
+      if (code.length != 4 || int.tryParse(code) == null) {
+        setState(() {
+          _joinCodeError = 'Please enter a valid 4-digit room code.';
+        });
+        if (_selectedRole == OnlineRole.join) {
+          _joinFocusNode.requestFocus();
+        }
+        showDotBoxSnackBar(
+          context,
+          'Please enter a valid 4-digit room code.',
+          isError: true,
         );
         return;
       }
     }
 
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => GameScreen(
+      PageRouteBuilder(
+        pageBuilder: (context, anim, secAnim) => GameScreen(
           gameMode: _selectedMode,
           aiDifficulty: _selectedDifficulty,
           onlineRole: _selectedRole,
           gridSize: _selectedGridSize,
-          roomCode: _selectedMode == GameMode.online ? _roomCodeCtrl.text.trim() : null,
+          roomCode:
+              _selectedMode == GameMode.online ? _roomCodeCtrl.text.trim() : null,
         ),
+        transitionDuration:
+            reduceMotion ? Duration.zero : const Duration(milliseconds: 180),
+        transitionsBuilder: (context, anim, secAnim, child) {
+          return FadeTransition(
+            opacity: anim,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0.03, 0),
+                end: Offset.zero,
+              ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOut)),
+              child: child,
+            ),
+          );
+        },
       ),
     );
   }
@@ -82,110 +109,71 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             // Top Header
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              padding: const EdgeInsets.fromLTRB(
+                AppTheme.screenPaddingH,
+                AppTheme.screenPaddingTop - 4,
+                AppTheme.screenPaddingH,
+                12,
+              ),
               child: Row(
                 children: [
-                  GestureDetector(
-                    onTap: () {
-                      Navigator.of(context).push(
-                        PageRouteBuilder(
-                          pageBuilder: (context, anim, secAnim) =>
-                              const SplashScreen(isReplay: true),
-                          transitionsBuilder: (context, anim, secAnim, child) {
-                            return FadeTransition(opacity: anim, child: child);
-                          },
-                        ),
-                      );
-                    },
-                    child: const DotBoxLogo(size: 28, showWordmark: false),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    'DotBox',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.textPrimary,
-                      letterSpacing: -0.5,
+                  Semantics(
+                    button: true,
+                    label: 'DotBox logo, tap to replay intro',
+                    child: GestureDetector(
+                      onTap: () {
+                        Navigator.of(context).push(
+                          PageRouteBuilder(
+                            pageBuilder: (context, anim, secAnim) =>
+                                const SplashScreen(isReplay: true),
+                            transitionsBuilder: (context, anim, secAnim, child) {
+                              return FadeTransition(opacity: anim, child: child);
+                            },
+                          ),
+                        );
+                      },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const DotBoxLogo(size: 32, showWordmark: false),
+                          const SizedBox(width: 10),
+                          Text(
+                            'DotBox',
+                            style: AppTheme.displayStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   const Spacer(),
-                  // Rules button
-                  IconButton(
+                  DotBoxIconButton(
+                    icon: Icons.emoji_events_outlined,
+                    semanticLabel: 'Stats and badges',
+                    onPressed: () => StatsScreen.show(context),
+                  ),
+                  const SizedBox(width: 8),
+                  DotBoxIconButton(
+                    icon: Icons.help_outline_rounded,
+                    semanticLabel: 'How to play',
                     onPressed: () {
                       showDialog(
                         context: context,
                         builder: (context) => const RulesDialog(),
                       );
                     },
-                    icon: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: AppTheme.surface,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: AppTheme.border, width: 1),
-                      ),
-                      child: Center(
-                        child: Text(
-                          '?',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: AppTheme.textPrimary,
-                          ),
-                        ),
-                      ),
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
                   ),
-                  const SizedBox(width: 6),
-                  // Dark mode toggle button
-                  IconButton(
-                    onPressed: () {
-                      SettingsService().toggleDarkMode();
-                      setState(() {});
+                  const SizedBox(width: 8),
+                  DotBoxIconButton(
+                    icon: Icons.tune_rounded,
+                    semanticLabel: 'Settings',
+                    onPressed: () async {
+                      await SettingsSheet.show(context);
+                      if (mounted) setState(() {});
                     },
-                    icon: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: AppTheme.surface,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: AppTheme.border, width: 1),
-                      ),
-                      child: Icon(
-                        SettingsService().isDarkMode
-                            ? Icons.dark_mode_rounded
-                            : Icons.light_mode_rounded,
-                        size: 18,
-                        color: AppTheme.textPrimary,
-                      ),
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                  ),
-                  const SizedBox(width: 6),
-                  // Settings button
-                  IconButton(
-                    onPressed: () => SettingsSheet.show(context),
-                    icon: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: AppTheme.surface,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: AppTheme.border, width: 1),
-                      ),
-                      child: Icon(
-                        Icons.settings_outlined,
-                        size: 18,
-                        color: AppTheme.textPrimary,
-                      ),
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
                   ),
                 ],
               ),
@@ -194,17 +182,16 @@ class _HomeScreenState extends State<HomeScreen> {
             // Scrollable Content
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppTheme.screenPaddingH,
+                  vertical: 4,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Select Game Mode',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.textSecondary,
-                      ),
+                      'SELECT GAME MODE',
+                      style: AppTheme.sectionLabelStyle(),
                     ),
                     const SizedBox(height: 12),
 
@@ -212,42 +199,44 @@ class _HomeScreenState extends State<HomeScreen> {
                     _buildModeCard(
                       mode: GameMode.ai,
                       title: 'Player vs AI',
-                      subtitle: 'Sharpen your strategy against adaptive algorithms',
+                      subtitle:
+                          'Sharpen your strategy against adaptive algorithms',
                       icon: Icons.smart_toy_outlined,
                       expandedChild: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 14),
                           Divider(height: 1, color: AppTheme.border),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 14),
                           Text(
-                            'AI Difficulty',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textSecondary,
-                            ),
+                            'AI DIFFICULTY',
+                            style: AppTheme.sectionLabelStyle(),
                           ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              _buildDifficultySegment(AiDifficulty.casual, 'Casual'),
-                              const SizedBox(width: 8),
-                              _buildDifficultySegment(AiDifficulty.tactical, 'Tactical'),
-                              const SizedBox(width: 8),
-                              _buildDifficultySegment(AiDifficulty.master, 'Master'),
+                          const SizedBox(height: 10),
+                          DotBoxSegmentedControl<AiDifficulty>(
+                            items: const [
+                              (value: AiDifficulty.casual, label: 'Casual'),
+                              (value: AiDifficulty.tactical, label: 'Tactical'),
+                              (value: AiDifficulty.master, label: 'Master'),
                             ],
+                            selected: _selectedDifficulty,
+                            onChanged: (diff) {
+                              setState(() {
+                                _selectedDifficulty = diff;
+                              });
+                            },
                           ),
+                          const SizedBox(height: 4),
                         ],
                       ),
                     ),
                     const SizedBox(height: 12),
 
-                    // Card 2: Pass & Play (Local 2P)
+                    // Card 2: Player vs Player
                     _buildModeCard(
                       mode: GameMode.passAndPlay,
                       title: 'Player vs Player',
-                      subtitle: 'Pass & Play on a single device with friends',
+                      subtitle: 'Pass & play on one device',
                       icon: Icons.people_outline_rounded,
                     ),
                     const SizedBox(height: 12),
@@ -256,290 +245,265 @@ class _HomeScreenState extends State<HomeScreen> {
                     _buildModeCard(
                       mode: GameMode.online,
                       title: 'Online Multiplayer',
-                      subtitle: 'Realtime synchronized matchmaking via room codes',
-                      icon: Icons.wifi_tethering_rounded,
-                      expandedChild: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const SizedBox(height: 12),
-                          Divider(height: 1, color: AppTheme.border),
-                          const SizedBox(height: 12),
-
-                          // Role Selector First
-                          Text(
-                            'Online Mode',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              _buildRoleSegment(
-                                role: OnlineRole.host,
-                                label: 'Create Room',
-                              ),
-                              const SizedBox(width: 8),
-                              _buildRoleSegment(
-                                role: OnlineRole.join,
-                                label: 'Join Room',
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-
-                          // If Create Room: show generated code display
-                          if (_selectedRole == OnlineRole.host) ...[
-                            Text(
-                              'Room Code',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.textSecondary,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                              decoration: BoxDecoration(
-                                color: AppTheme.background,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: AppTheme.border, width: 1.2),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    _roomCodeCtrl.text,
-                                    style: GoogleFonts.plusJakartaSans(
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 6.0,
-                                      color: AppTheme.textPrimary,
-                                    ),
-                                  ),
-                                  Row(
-                                    children: [
-                                      IconButton(
-                                        onPressed: () {
-                                          setState(() {
-                                            _lastGeneratedCode = _generateRoomCode();
-                                            _roomCodeCtrl.text = _lastGeneratedCode;
-                                          });
-                                        },
-                                        tooltip: 'Generate New Code',
-                                        icon: const Icon(Icons.refresh_rounded, size: 20),
-                                        visualDensity: VisualDensity.compact,
-                                        color: AppTheme.textPrimary,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      IconButton(
-                                        onPressed: () {
-                                          Clipboard.setData(ClipboardData(text: _roomCodeCtrl.text));
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(
-                                              content: Text('Room code copied!'),
-                                              duration: Duration(seconds: 1),
-                                            ),
-                                          );
-                                        },
-                                        tooltip: 'Copy Code',
-                                        icon: const Icon(Icons.copy_rounded, size: 20),
-                                        visualDensity: VisualDensity.compact,
-                                        color: AppTheme.textPrimary,
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'Share this code with your opponent, then tap Start Match.',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 11,
-                                color: AppTheme.textSecondary,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ] else ...[
-                            // If Join Room: show input of typing code
-                            Text(
-                              'Enter Host\'s 4-Digit Code',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.textSecondary,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _roomCodeCtrl,
-                                    keyboardType: TextInputType.number,
-                                    maxLength: 4,
-                                    style: GoogleFonts.plusJakartaSans(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 4.0,
-                                      color: AppTheme.textPrimary,
-                                    ),
-                                    decoration: InputDecoration(
-                                      counterText: '',
-                                      filled: true,
-                                      fillColor: AppTheme.background,
-                                      hintText: 'Enter Code',
-                                      hintStyle: GoogleFonts.plusJakartaSans(
-                                        color: AppTheme.textSecondary.withValues(alpha: 0.5),
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: 1.0,
-                                      ),
-                                      contentPadding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 10,
-                                      ),
-                                      enabledBorder: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(10),
-                                        borderSide: BorderSide(
-                                          color: AppTheme.border,
-                                          width: 1,
-                                        ),
-                                      ),
-                                      focusedBorder: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(10),
-                                        borderSide: BorderSide(
-                                          color: AppTheme.textPrimary,
-                                          width: 1.5,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                IconButton(
-                                  onPressed: () async {
-                                    final data = await Clipboard.getData('text/plain');
-                                    if (data?.text != null && data!.text!.trim().isNotEmpty) {
-                                      setState(() {
-                                        _roomCodeCtrl.text = data.text!.trim().replaceAll(RegExp(r'\D'), '');
-                                      });
-                                    }
-                                  },
-                                  tooltip: 'Paste Code',
-                                  icon: Container(
-                                    width: 42,
-                                    height: 42,
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.background,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: AppTheme.border),
-                                    ),
-                                    child: const Icon(Icons.paste_rounded, size: 18),
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: AppTheme.background,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: AppTheme.border),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(Icons.sync_rounded, size: 14, color: AppTheme.textSecondary),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      'Board size will sync automatically from Host.',
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 11,
-                                        color: AppTheme.textSecondary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
+                      subtitle: 'Real-time matches with room codes',
+                      icon: Icons.language_rounded,
+                      expandedChild: _buildOnlineRoomContent(),
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 18),
 
-                    // Section 2: Board Size Selector
+                    // Section 2: Board Size
                     Text(
-                      'Board Size',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.textSecondary,
-                      ),
+                      'BOARD SIZE',
+                      style: AppTheme.sectionLabelStyle(),
                     ),
                     const SizedBox(height: 12),
                     Row(
                       children: [
-                        _buildSizeCard(
-                          size: 3,
-                          title: '3×3 Box',
-                        ),
-                        const SizedBox(width: 8),
-                        _buildSizeCard(
-                          size: 4,
-                          title: '4×4 Box',
-                        ),
-                        const SizedBox(width: 8),
-                        _buildSizeCard(
-                          size: 5,
-                          title: '5×5 Box',
-                        ),
+                        _buildSizeChip(size: 3, title: '3×3', sub: '9 boxes'),
+                        const SizedBox(width: 10),
+                        _buildSizeChip(size: 4, title: '4×4', sub: '16 boxes'),
+                        const SizedBox(width: 10),
+                        _buildSizeChip(size: 5, title: '5×5', sub: '25 boxes'),
                       ],
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 16),
                   ],
                 ),
               ),
             ),
 
-            // Bottom Primary CTA
+            // Pinned Bottom Primary CTA
             Padding(
-              padding: const EdgeInsets.all(20.0),
-              child: SizedBox(
-                width: double.infinity,
-                height: 54,
-                child: ElevatedButton(
-                  onPressed: _onStartPressed,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.textPrimary,
-                    foregroundColor: AppTheme.onPrimary,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: Text(
-                    'Start Match',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.onPrimary,
-                    ),
-                  ),
-                ),
+              padding: const EdgeInsets.fromLTRB(
+                AppTheme.screenPaddingH,
+                8,
+                AppTheme.screenPaddingH,
+                AppTheme.screenPaddingBottom,
+              ),
+              child: DotBoxPrimaryButton(
+                label: 'Start Match',
+                icon: Icons.play_arrow_outlined,
+                onPressed: _onStartPressed,
+                height: 60,
+                fontSize: 22,
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildOnlineRoomContent() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 14),
+        Divider(height: 1, color: AppTheme.border),
+        const SizedBox(height: 14),
+
+        // Create Room / Join Room segmented control
+        DotBoxSegmentedControl<OnlineRole>(
+          items: const [
+            (value: OnlineRole.host, label: 'Create Room'),
+            (value: OnlineRole.join, label: 'Join Room'),
+          ],
+          selected: _selectedRole,
+          onChanged: (role) {
+            setState(() {
+              _selectedRole = role;
+              _joinCodeError = null;
+              if (role == OnlineRole.join) {
+                if (_roomCodeCtrl.text == _lastGeneratedCode) {
+                  _roomCodeCtrl.clear();
+                }
+              } else {
+                if (_roomCodeCtrl.text.isEmpty ||
+                    _roomCodeCtrl.text.length != 4) {
+                  _lastGeneratedCode = _generateRoomCode();
+                  _roomCodeCtrl.text = _lastGeneratedCode;
+                }
+              }
+            });
+          },
+        ),
+        const SizedBox(height: 16),
+
+        Text(
+          'ROOM CODE',
+          style: AppTheme.sectionLabelStyle(),
+        ),
+        const SizedBox(height: 10),
+
+        if (_selectedRole == OnlineRole.host) ...[
+          _buildRoomCodeTilesRow(editable: false),
+          const SizedBox(height: 12),
+          _buildHelperRow('Share this code, then tap Start Match.'),
+        ] else ...[
+          _buildEditableRoomCodeInput(),
+          if (_joinCodeError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _joinCodeError!,
+              style: AppTheme.bodyStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: AppTheme.aiCoralText,
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          _buildHelperRow('Board size syncs automatically from Host.'),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildRoomCodeTilesRow({required bool editable}) {
+    final code = _roomCodeCtrl.text.padRight(4, ' ');
+    return Row(
+      children: [
+        for (int i = 0; i < 4; i++) ...[
+          if (i > 0) const SizedBox(width: 8),
+          _buildDigitTile(
+            digit: code[i].trim(),
+            isFocused: editable &&
+                _joinFocusNode.hasFocus &&
+                i == _roomCodeCtrl.text.length.clamp(0, 3),
+            hasError: editable && _joinCodeError != null,
+          ),
+        ],
+        const Spacer(),
+        if (!editable) ...[
+          DotBoxIconButton(
+            icon: Icons.refresh_rounded,
+            semanticLabel: 'Generate new room code',
+            onPressed: () {
+              setState(() {
+                _lastGeneratedCode = _generateRoomCode();
+                _roomCodeCtrl.text = _lastGeneratedCode;
+              });
+            },
+          ),
+          const SizedBox(width: 8),
+          DotBoxIconButton(
+            icon: Icons.copy_rounded,
+            semanticLabel: 'Copy room code',
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: _roomCodeCtrl.text));
+              showDotBoxSnackBar(context, 'Room code copied!');
+            },
+          ),
+        ] else ...[
+          DotBoxIconButton(
+            icon: Icons.paste_rounded,
+            semanticLabel: 'Paste room code',
+            onPressed: () async {
+              final data = await Clipboard.getData('text/plain');
+              final digits =
+                  (data?.text ?? '').replaceAll(RegExp(r'\D'), '');
+              if (digits.isNotEmpty) {
+                setState(() {
+                  _roomCodeCtrl.text =
+                      digits.length > 4 ? digits.substring(0, 4) : digits;
+                  _joinCodeError = null;
+                });
+              }
+            },
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildEditableRoomCodeInput() {
+    return GestureDetector(
+      onTap: () => _joinFocusNode.requestFocus(),
+      child: Stack(
+        alignment: Alignment.centerLeft,
+        children: [
+          _buildRoomCodeTilesRow(editable: true),
+          // Invisible TextField capturing numeric keypad input
+          SizedBox(
+            width: 210,
+            height: 60,
+            child: Opacity(
+              opacity: 0.0,
+              child: TextField(
+                controller: _roomCodeCtrl,
+                focusNode: _joinFocusNode,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onChanged: (val) {
+                  setState(() {
+                    if (_joinCodeError != null && val.length == 4) {
+                      _joinCodeError = null;
+                    }
+                  });
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDigitTile({
+    required String digit,
+    bool isFocused = false,
+    bool hasError = false,
+  }) {
+    final borderColor = hasError
+        ? AppTheme.aiCoral
+        : (isFocused ? AppTheme.playerBlue : AppTheme.borderStrong);
+    return Container(
+      width: 44,
+      height: 60,
+      decoration: BoxDecoration(
+        color: AppTheme.background,
+        borderRadius: BorderRadius.circular(AppTheme.radiusRoomCodeTile),
+        border: Border.all(
+          color: borderColor,
+          width: AppTheme.borderWidth,
+        ),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        digit,
+        style: AppTheme.displayStyle(
+          fontSize: 30,
+          fontWeight: FontWeight.w700,
+          color: AppTheme.textPrimary,
+          tabularFigures: true,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHelperRow(String text) {
+    return Row(
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            color: AppTheme.primaryYellow,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            style: AppTheme.bodyStyle(
+              fontSize: 13,
+              color: AppTheme.textMuted,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -551,229 +515,178 @@ class _HomeScreenState extends State<HomeScreen> {
     Widget? expandedChild,
   }) {
     final isSelected = _selectedMode == mode;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
-    return GestureDetector(
-      onTap: () {
-        setState(() {
-          _selectedMode = mode;
-        });
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: AppTheme.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected ? AppTheme.textPrimary : AppTheme.border,
-            width: isSelected ? 1.8 : 1.0,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: '$title. $subtitle',
+      child: GestureDetector(
+        onTap: () {
+          if (_selectedMode != mode) {
+            SoundService().playSelectBlip();
+          }
+          setState(() {
+            _selectedMode = mode;
+            _joinCodeError = null;
+          });
+        },
+        child: AnimatedContainer(
+          duration:
+              reduceMotion ? Duration.zero : const Duration(milliseconds: 160),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isSelected ? AppTheme.selectedCardBg : AppTheme.surface,
+            borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+            border: Border.all(
+              color: isSelected ? AppTheme.playerBlue : AppTheme.border,
+              width: AppTheme.borderWidth,
+            ),
           ),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: AppTheme.textPrimary.withValues(alpha: 0.06),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ]
-              : null,
-        ),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: isSelected ? AppTheme.textPrimary : AppTheme.background,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    icon,
-                    size: 22,
-                    color: isSelected ? AppTheme.onPrimary : AppTheme.textSecondary,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          color: AppTheme.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  width: 20,
-                  height: 20,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: isSelected ? AppTheme.textPrimary : AppTheme.border,
-                      width: 2,
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color:
+                          isSelected ? AppTheme.playerBlue : AppTheme.surface2,
+                      borderRadius:
+                          BorderRadius.circular(AppTheme.radiusModeTile),
                     ),
-                    color: isSelected ? AppTheme.textPrimary : Colors.transparent,
+                    child: Icon(
+                      icon,
+                      size: 24,
+                      color: isSelected
+                          ? AppTheme.inkOnAccent
+                          : AppTheme.textPrimary,
+                    ),
                   ),
-                  child: isSelected
-                      ? Center(
-                          child: Icon(Icons.check, size: 12, color: AppTheme.onPrimary),
-                        )
-                      : null,
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: AppTheme.displayStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          style: AppTheme.bodyStyle(
+                            fontSize: 13,
+                            color: AppTheme.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isSelected
+                          ? AppTheme.primaryYellow
+                          : Colors.transparent,
+                      border: isSelected
+                          ? null
+                          : Border.all(
+                              color: AppTheme.borderStrong,
+                              width: AppTheme.borderWidth,
+                            ),
+                    ),
+                    child: isSelected
+                        ? const Center(
+                            child: Icon(
+                              Icons.check_rounded,
+                              size: 16,
+                              color: AppTheme.inkOnYellow,
+                            ),
+                          )
+                        : null,
+                  ),
+                ],
+              ),
+              if (isSelected && expandedChild != null)
+                AnimatedSize(
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  child: expandedChild,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSizeChip({
+    required int size,
+    required String title,
+    required String sub,
+  }) {
+    final isSelected = _selectedGridSize == size;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: isSelected,
+        label: '$title, $sub',
+        child: GestureDetector(
+          onTap: () {
+            if (_selectedGridSize != size) {
+              SoundService().playSelectBlip();
+            }
+            setState(() {
+              _selectedGridSize = size;
+            });
+          },
+          child: AnimatedContainer(
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 150),
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+            decoration: BoxDecoration(
+              color: isSelected ? AppTheme.selectedCardBg : AppTheme.surface,
+              borderRadius: BorderRadius.circular(AppTheme.radiusSizeChip),
+              border: Border.all(
+                color: isSelected ? AppTheme.playerBlue : AppTheme.border,
+                width: AppTheme.borderWidth,
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: AppTheme.displayStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  sub,
+                  style: AppTheme.bodyStyle(
+                    fontSize: 12,
+                    color: AppTheme.textMuted,
+                  ),
                 ),
               ],
             ),
-            if (isSelected && expandedChild != null)
-              AnimatedSize(
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeInOut,
-                child: expandedChild,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDifficultySegment(AiDifficulty diff, String label) {
-    final isSelected = _selectedDifficulty == diff;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          setState(() {
-            _selectedDifficulty = diff;
-          });
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          height: 38,
-          decoration: BoxDecoration(
-            color: isSelected ? AppTheme.textPrimary : AppTheme.background,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: isSelected ? AppTheme.textPrimary : AppTheme.border,
-            ),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: isSelected ? AppTheme.onPrimary : AppTheme.textSecondary,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRoleSegment({
-    required OnlineRole role,
-    required String label,
-  }) {
-    final isSelected = _selectedRole == role;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          setState(() {
-            _selectedRole = role;
-            if (role == OnlineRole.join) {
-              if (_roomCodeCtrl.text == _lastGeneratedCode) {
-                _roomCodeCtrl.clear();
-              }
-            } else {
-              if (_roomCodeCtrl.text.isEmpty) {
-                _lastGeneratedCode = _generateRoomCode();
-                _roomCodeCtrl.text = _lastGeneratedCode;
-              }
-            }
-          });
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          height: 40,
-          decoration: BoxDecoration(
-            color: isSelected ? AppTheme.textPrimary : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: isSelected ? AppTheme.textPrimary : AppTheme.border,
-              width: 1.5,
-            ),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: isSelected ? AppTheme.onPrimary : AppTheme.textSecondary,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSizeCard({
-    required int size,
-    required String title,
-  }) {
-    final isSelected = _selectedGridSize == size;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          setState(() {
-            _selectedGridSize = size;
-          });
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          height: 52,
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? (AppTheme.isDark ? const Color(0xFF1E1E1E) : AppTheme.surface)
-                : AppTheme.surface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isSelected ? (AppTheme.isDark ? Colors.white : AppTheme.textPrimary) : AppTheme.border,
-              width: isSelected ? 1.8 : 1.0,
-            ),
-            boxShadow: isSelected
-                ? [
-                    BoxShadow(
-                      color: AppTheme.textPrimary.withValues(alpha: 0.05),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3),
-                    ),
-                  ]
-                : null,
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            title,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: isSelected ? AppTheme.textPrimary : AppTheme.textSecondary,
-            ),
-            maxLines: 1,
           ),
         ),
       ),

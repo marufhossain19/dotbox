@@ -38,6 +38,7 @@ dependencies:
   google_fonts: ^6.2.1
   shared_preferences: ^2.3.2
   lottie: ^3.3.1
+  path_provider: ^2.1.0
 
 dev_dependencies:
   flutter_test:
@@ -63,6 +64,24 @@ flutter:
 
   assets:
     - lib/assets/
+
+  fonts:
+    - family: Fredoka
+      fonts:
+        - asset: assets/fonts/Fredoka-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Fredoka-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Fredoka-Bold.ttf
+          weight: 700
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Inter-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Inter-SemiBold.ttf
+          weight: 600
 
   # To add assets to your application, add an assets section, like this:
   # assets:

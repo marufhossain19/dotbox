@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:lottie/lottie.dart';
 import '../constants/app_theme.dart';
 import '../services/settings_service.dart';
+import '../widgets/ds_components.dart';
 import 'home_screen.dart';
 
 class OnboardingNameScreen extends StatefulWidget {
@@ -73,19 +73,21 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                         children: [
                           Container(
                             width: 38,
-                            height: 4,
+                            height: 6,
                             decoration: BoxDecoration(
-                              color: AppTheme.textPrimary,
-                              borderRadius: BorderRadius.circular(2),
+                              color: AppTheme.primaryYellow,
+                              borderRadius: BorderRadius.circular(
+                                  AppTheme.radiusProgressSeg),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Container(
                             width: 38,
-                            height: 4,
+                            height: 6,
                             decoration: BoxDecoration(
                               color: AppTheme.border,
-                              borderRadius: BorderRadius.circular(2),
+                              borderRadius: BorderRadius.circular(
+                                  AppTheme.radiusProgressSeg),
                             ),
                           ),
                         ],
@@ -104,7 +106,7 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                             return const Icon(
                               Icons.waving_hand_rounded,
                               size: 72,
-                              color: AppTheme.p1Primary,
+                              color: AppTheme.playerBlue,
                             );
                           },
                         ),
@@ -114,11 +116,10 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                       // Headline
                       Text(
                         "What's your name?",
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
+                        style: AppTheme.displayStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w700,
                           color: AppTheme.textPrimary,
-                          letterSpacing: -0.5,
                         ),
                         textAlign: TextAlign.center,
                       ),
@@ -127,9 +128,9 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                       // Subtitle
                       Text(
                         'This helps personalize your DotBox matches & multiplayer identity.',
-                        style: GoogleFonts.plusJakartaSans(
+                        style: AppTheme.bodyStyle(
                           fontSize: 14,
-                          color: AppTheme.textSecondary,
+                          color: AppTheme.textMuted,
                           height: 1.4,
                         ),
                         textAlign: TextAlign.center,
@@ -137,53 +138,55 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                       const SizedBox(height: 32),
 
                       // Input Container
-                      Container(
-                        decoration: BoxDecoration(
-                          color: AppTheme.surface,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: _errorMessage != null
-                                ? AppTheme.p2Primary
-                                : AppTheme.border,
-                            width: _errorMessage != null ? 1.5 : 1.0,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppTheme.textPrimary.withValues(alpha: 0.04),
-                              blurRadius: 10,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
+                      TextField(
+                        controller: _nameController,
+                        focusNode: _focusNode,
+                        maxLength: 14,
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _onContinue(),
+                        onChanged: (_) {
+                          if (_errorMessage != null) {
+                            setState(() {
+                              _errorMessage = null;
+                            });
+                          }
+                        },
+                        style: AppTheme.bodyStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                          color: AppTheme.textPrimary,
                         ),
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                        child: TextField(
-                          controller: _nameController,
-                          focusNode: _focusNode,
-                          maxLength: 14,
-                          textCapitalization: TextCapitalization.words,
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _onContinue(),
-                          onChanged: (_) {
-                            if (_errorMessage != null) {
-                              setState(() {
-                                _errorMessage = null;
-                              });
-                            }
-                          },
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.textPrimary,
+                        decoration: InputDecoration(
+                          filled: true,
+                          fillColor: AppTheme.surface2,
+                          hintText: 'Enter your name',
+                          hintStyle: AppTheme.bodyStyle(
+                            fontSize: 15,
+                            color: AppTheme.textMuted,
                           ),
-                          decoration: InputDecoration(
-                            border: InputBorder.none,
-                            hintText: 'Enter your name',
-                            hintStyle: GoogleFonts.plusJakartaSans(
-                              fontSize: 15,
-                              color: AppTheme.textMuted,
-                              fontWeight: FontWeight.w500,
+                          counterText: '',
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 16),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius:
+                                BorderRadius.circular(AppTheme.radiusInput),
+                            borderSide: BorderSide(
+                              color: _errorMessage != null
+                                  ? AppTheme.aiCoral
+                                  : AppTheme.border,
+                              width: AppTheme.borderWidth,
                             ),
-                            counterText: '',
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius:
+                                BorderRadius.circular(AppTheme.radiusInput),
+                            borderSide: BorderSide(
+                              color: _errorMessage != null
+                                  ? AppTheme.aiCoral
+                                  : AppTheme.playerBlue,
+                              width: AppTheme.borderWidth,
+                            ),
                           ),
                         ),
                       ),
@@ -197,10 +200,10 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                             padding: const EdgeInsets.only(left: 4),
                             child: Text(
                               _errorMessage!,
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.p2Primary,
+                              style: AppTheme.bodyStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: AppTheme.aiCoralText,
                               ),
                             ),
                           ),
@@ -211,28 +214,11 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                       const SizedBox(height: 24),
 
                       // Continue CTA
-                      SizedBox(
-                        width: double.infinity,
-                        height: 54,
-                        child: ElevatedButton(
-                          onPressed: _onContinue,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.textPrimary,
-                            foregroundColor: AppTheme.onPrimary,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
-                          child: Text(
-                            'Continue',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.onPrimary,
-                            ),
-                          ),
-                        ),
+                      DotBoxPrimaryButton(
+                        label: 'Continue',
+                        onPressed: _onContinue,
+                        height: 56,
+                        fontSize: 20,
                       ),
                     ],
                   ),

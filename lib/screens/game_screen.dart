@@ -3,13 +3,15 @@ import 'dart:math' as math;
 import 'package:confetti/confetti.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:lottie/lottie.dart';
 import '../constants/app_theme.dart';
 import '../models/game_models.dart';
 import '../services/ai_engine.dart';
 import '../services/settings_service.dart';
 import '../services/sound_service.dart';
+import '../services/stats_service.dart';
 import '../services/supabase_service.dart';
+import '../widgets/ds_components.dart';
 import '../widgets/post_match_dialog.dart';
 import '../widgets/settings_sheet.dart';
 
@@ -20,6 +22,7 @@ enum OnlineMatchState {
   playing,
   roomNotFound,
   roomFull,
+  hostTimedOut,
 }
 
 class GameScreen extends StatefulWidget {
@@ -42,12 +45,14 @@ class GameScreen extends StatefulWidget {
   State<GameScreen> createState() => _GameScreenState();
 }
 
-class _GameScreenState extends State<GameScreen> {
+class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   final SettingsService _settings = SettingsService();
   final SoundService _sound = SoundService();
   final SupabaseService _supabase = SupabaseService();
 
   late ConfettiController _confettiController;
+  late AnimationController _lineAnimController;
+  late AnimationController _boxAnimController;
 
   // Dynamic synchronized game & player identity state
   late int _effectiveGridSize;
@@ -63,6 +68,8 @@ class _GameScreenState extends State<GameScreen> {
   final Map<String, int> _capturedBoxes = {}; // 'r_c' -> player
   final List<MoveRecord> _moveHistory = [];
   String? _lastPlayedLineKey;
+  final Set<String> _recentlyCapturedBoxKeys = {};
+  bool _justClaimedBox = false;
 
   // Touch & Preview state
   LineKey? _previewLine;
@@ -80,19 +87,34 @@ class _GameScreenState extends State<GameScreen> {
   String _connectionStatus = 'connected';
   int _disconnectCountdown = 30;
   Timer? _disconnectTimer;
+  int _hostWaitRemaining = 180;
+  Timer? _hostWaitTimer;
 
   // Game status
   bool _isGameOver = false;
   bool _isAiThinking = false;
+  bool _statsRecorded = false;
 
   @override
   void initState() {
     super.initState();
-    _confettiController = ConfettiController(duration: const Duration(seconds: 3));
+    _confettiController =
+        ConfettiController(duration: const Duration(seconds: 3));
+    _lineAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 140),
+      value: 1.0,
+    );
+    _boxAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 200),
+      value: 1.0,
+    );
 
     _effectiveGridSize = widget.gridSize;
     _p1DisplayName = _settings.p1Name;
-    _p2DisplayName = widget.gameMode == GameMode.ai ? 'AI Engine' : _settings.p2Name;
+    _p2DisplayName =
+        widget.gameMode == GameMode.ai ? 'AI Engine' : _settings.p2Name;
     _p1DisplayInitial = _settings.resolvedInitial(1);
     _p2DisplayInitial = _settings.resolvedInitial(2);
 
@@ -100,13 +122,17 @@ class _GameScreenState extends State<GameScreen> {
       _onlineMatchState = widget.onlineRole == OnlineRole.host
           ? OnlineMatchState.waitingForOpponent
           : OnlineMatchState.connecting;
+      if (widget.onlineRole == OnlineRole.host) {
+        _startHostWaitCountdown();
+      }
     }
 
     _initOnlineOrLocal();
     _resetTurnTimer();
 
-    // Show "Who Moves First?" popup for vs AI and Pass & Play
-    if (widget.gameMode == GameMode.ai || widget.gameMode == GameMode.passAndPlay) {
+    // Show "Who moves first?" popup for vs AI and Pass & Play
+    if (widget.gameMode == GameMode.ai ||
+        widget.gameMode == GameMode.passAndPlay) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _showFirstMoveDialog();
@@ -118,9 +144,12 @@ class _GameScreenState extends State<GameScreen> {
   @override
   void dispose() {
     _confettiController.dispose();
+    _lineAnimController.dispose();
+    _boxAnimController.dispose();
     _turnCountdownTimer?.cancel();
     _hintTimer?.cancel();
     _disconnectTimer?.cancel();
+    _hostWaitTimer?.cancel();
     if (widget.gameMode == GameMode.online) {
       _supabase.leaveCurrentRoom();
     }
@@ -129,7 +158,6 @@ class _GameScreenState extends State<GameScreen> {
 
   void _initOnlineOrLocal() {
     if (widget.gameMode == GameMode.online && widget.roomCode != null) {
-      // Both Host and Joiner represent themselves on their own device using their Player 1 profile
       final myName = _settings.p1Name;
       final myInitial = _settings.p1Initial;
       final myRole = widget.onlineRole == OnlineRole.host ? 'host' : 'join';
@@ -157,6 +185,7 @@ class _GameScreenState extends State<GameScreen> {
 
       _supabase.onMatchReady = (config) {
         if (!mounted) return;
+        _hostWaitTimer?.cancel();
         final initialCollision =
             config.hostInitial.toUpperCase() == config.joinerInitial.toUpperCase();
         setState(() {
@@ -206,7 +235,7 @@ class _GameScreenState extends State<GameScreen> {
       _supabase.onRematchAccepted = (gridSize) {
         if (!mounted) return;
         Navigator.of(context, rootNavigator: true).popUntil(
-          (route) => route.isFirst || route is MaterialPageRoute,
+          (route) => route is! PopupRoute,
         );
         setState(() {
           _effectiveGridSize = gridSize;
@@ -246,84 +275,103 @@ class _GameScreenState extends State<GameScreen> {
 
     _handleMatchEnd(isAbandonment: true);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          widget.onlineRole == OnlineRole.host
-              ? '$_p2DisplayName has forfeited. You win!'
-              : '$_p1DisplayName has forfeited. You win!',
-        ),
-        backgroundColor: AppTheme.textPrimary,
-        duration: const Duration(seconds: 4),
-      ),
+    showDotBoxSnackBar(
+      context,
+      widget.onlineRole == OnlineRole.host
+          ? '$_p2DisplayName has forfeited. You win!'
+          : '$_p1DisplayName has forfeited. You win!',
+      duration: const Duration(seconds: 4),
     );
   }
 
   void _showOpponentRematchRequestDialog() {
-    final opponentName = widget.onlineRole == OnlineRole.host ? _p2DisplayName : _p1DisplayName;
+    final opponentName =
+        widget.onlineRole == OnlineRole.host ? _p2DisplayName : _p1DisplayName;
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: AppTheme.border),
-        ),
-        title: Row(
+      barrierColor: AppTheme.overlay,
+      builder: (ctx) => DotBoxDialog(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.refresh_rounded, color: AppTheme.p1Primary),
-            const SizedBox(width: 8),
-            Text(
-              'Rematch Proposed',
-              style: GoogleFonts.plusJakartaSans(
-                fontWeight: FontWeight.w800,
-                fontSize: 18,
-                color: AppTheme.textPrimary,
+            Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                color: AppTheme.surface2,
+                shape: BoxShape.circle,
               ),
+              child: const Icon(
+                Icons.refresh_rounded,
+                color: AppTheme.playerBlue,
+                size: 26,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Rematch requested',
+              style: AppTheme.displayStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w700,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '$opponentName wants a rematch on a fresh $_effectiveGridSize×$_effectiveGridSize board.',
+              style: AppTheme.bodyStyle(
+                fontSize: 14,
+                color: AppTheme.textMuted,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 22),
+            DotBoxPrimaryButton(
+              label: 'Accept Rematch',
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _supabase.broadcastRematchAccept(gridSize: _effectiveGridSize);
+                _resetMatch();
+              },
+              height: 52,
+              fontSize: 18,
+            ),
+            const SizedBox(height: 10),
+            DotBoxSecondaryButton(
+              label: 'Decline',
+              onPressed: () => Navigator.of(ctx).pop(),
+              height: 48,
+              fontSize: 16,
             ),
           ],
         ),
-        content: Text(
-          '$opponentName has proposed a rematch on a fresh $_effectiveGridSize×$_effectiveGridSize board!',
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 14,
-            color: AppTheme.textSecondary,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(
-              'Decline',
-              style: GoogleFonts.plusJakartaSans(
-                color: AppTheme.textSecondary,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              _supabase.broadcastRematchAccept(gridSize: _effectiveGridSize);
-              _resetMatch();
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.textPrimary,
-              foregroundColor: AppTheme.onPrimary,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-            child: Text(
-              'Accept Rematch',
-              style: GoogleFonts.plusJakartaSans(
-                fontWeight: FontWeight.w700,
-                color: AppTheme.onPrimary,
-              ),
-            ),
-          ),
-        ],
       ),
     );
+  }
+
+  void _startHostWaitCountdown() {
+    _hostWaitTimer?.cancel();
+    _hostWaitRemaining = 180;
+
+    _hostWaitTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted ||
+          _onlineMatchState != OnlineMatchState.waitingForOpponent) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        _hostWaitRemaining--;
+      });
+
+      if (_hostWaitRemaining <= 0) {
+        timer.cancel();
+        _supabase.leaveCurrentRoom();
+        setState(() {
+          _onlineMatchState = OnlineMatchState.hostTimedOut;
+        });
+      }
+    });
   }
 
   void _startOpponentDisconnectCountdown() {
@@ -359,7 +407,6 @@ class _GameScreenState extends State<GameScreen> {
     if (_isGameOver) return;
     _turnCountdownTimer?.cancel();
 
-    // Award all remaining boxes to current online player
     final myPlayerNum = widget.onlineRole == OnlineRole.host ? 1 : 2;
     for (int r = 0; r < _effectiveGridSize; r++) {
       for (int c = 0; c < _effectiveGridSize; c++) {
@@ -380,10 +427,13 @@ class _GameScreenState extends State<GameScreen> {
       _capturedBoxes.clear();
       _moveHistory.clear();
       _lastPlayedLineKey = null;
+      _recentlyCapturedBoxKeys.clear();
+      _justClaimedBox = false;
       _previewLine = null;
       _hintLine = null;
       _isGameOver = false;
       _isAiThinking = false;
+      _statsRecorded = false;
       _isOpponentOnline = true;
       if (widget.gameMode == GameMode.online) {
         _onlineMatchState = OnlineMatchState.playing;
@@ -392,7 +442,8 @@ class _GameScreenState extends State<GameScreen> {
     _cancelOpponentDisconnectCountdown();
     _resetTurnTimer();
 
-    if (widget.gameMode == GameMode.ai || widget.gameMode == GameMode.passAndPlay) {
+    if (widget.gameMode == GameMode.ai ||
+        widget.gameMode == GameMode.passAndPlay) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _showFirstMoveDialog();
@@ -408,111 +459,94 @@ class _GameScreenState extends State<GameScreen> {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (dialogCtx) => Dialog(
-        backgroundColor: AppTheme.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: BorderSide(color: AppTheme.border, width: 1.2),
-        ),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-        child: Padding(
-          padding: const EdgeInsets.all(22.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Who Moves First?',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.textPrimary,
-                  letterSpacing: -0.4,
-                ),
+      barrierColor: AppTheme.overlay,
+      builder: (dialogCtx) => DotBoxDialog(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Who moves first?',
+              style: AppTheme.displayStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w700,
               ),
-              const SizedBox(height: 6),
-              Text(
-                'Select who draws the opening line.',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 13,
-                  color: AppTheme.textSecondary,
-                ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Pick who draws the opening line.',
+              style: AppTheme.bodyStyle(
+                fontSize: 14,
+                color: AppTheme.textMuted,
               ),
-              const SizedBox(height: 20),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 22),
 
-              // Player 1 Card (Sky Blue)
-              _buildFirstMoveOption(
-                name: widget.gameMode == GameMode.ai ? 'You (${_settings.p1Name})' : _settings.p1Name,
-                initial: _settings.resolvedInitial(1),
-                subtitle: 'Make the opening move',
-                primaryColor: AppTheme.p1Primary,
-                fillColor: AppTheme.p1Fill,
-                accentColor: AppTheme.p1Accent,
-                onTap: () {
-                  Navigator.of(dialogCtx).pop();
-                  setState(() {
-                    _currentPlayer = 1;
-                  });
-                  _resetTurnTimer();
-                },
-              ),
-              const SizedBox(height: 12),
+            // Player 1 Option Row
+            _buildFirstMoveOption(
+              name: widget.gameMode == GameMode.ai
+                  ? 'You (${_settings.p1Name})'
+                  : _settings.p1Name,
+              initial: _settings.resolvedInitial(1),
+              subtitle: 'Make the opening move',
+              isPlayer1: true,
+              isAi: false,
+              highlighted: true,
+              onTap: () {
+                Navigator.of(dialogCtx).pop();
+                setState(() {
+                  _currentPlayer = 1;
+                });
+                _resetTurnTimer();
+              },
+            ),
+            const SizedBox(height: 12),
 
-              // Player 2 / AI Card (Bright Red)
-              _buildFirstMoveOption(
-                name: p2DisplayName,
-                initial: _settings.resolvedInitial(2),
-                subtitle: widget.gameMode == GameMode.ai ? 'Let AI open the match' : 'Play first move',
-                primaryColor: AppTheme.p2Primary,
-                fillColor: AppTheme.p2Fill,
-                accentColor: AppTheme.p2Accent,
-                onTap: () {
-                  Navigator.of(dialogCtx).pop();
-                  setState(() {
-                    _currentPlayer = 2;
-                  });
-                  _resetTurnTimer();
-                  if (widget.gameMode == GameMode.ai) {
-                    _triggerAiMove();
-                  }
-                },
-              ),
-              const SizedBox(height: 14),
+            // Player 2 / AI Option Row
+            _buildFirstMoveOption(
+              name: p2DisplayName,
+              initial: _settings.resolvedInitial(2),
+              subtitle: widget.gameMode == GameMode.ai
+                  ? 'Let the AI open the match'
+                  : 'Play first move',
+              isPlayer1: false,
+              isAi: widget.gameMode == GameMode.ai,
+              highlighted: false,
+              onTap: () {
+                Navigator.of(dialogCtx).pop();
+                setState(() {
+                  _currentPlayer = 2;
+                });
+                _resetTurnTimer();
+                if (widget.gameMode == GameMode.ai) {
+                  _triggerAiMove();
+                }
+              },
+            ),
+            const SizedBox(height: 14),
 
-              // Random Toss Button
-              SizedBox(
-                width: double.infinity,
-                height: 44,
-                child: OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.of(dialogCtx).pop();
-                    final randomPlayer = math.Random().nextBool() ? 1 : 2;
-                    setState(() {
-                      _currentPlayer = randomPlayer;
-                    });
-                    _resetTurnTimer();
-                    if (randomPlayer == 2 && widget.gameMode == GameMode.ai) {
-                      _triggerAiMove();
-                    }
-                  },
-                  icon: Icon(Icons.casino_rounded, size: 18, color: AppTheme.textPrimary),
-                  label: Text(
-                    'Random Coin Toss',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.textPrimary,
-                    ),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: AppTheme.border, width: 1.2),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
+            // Random Coin Toss
+            DotBoxSecondaryButton(
+              label: 'Random coin toss',
+              icon: Icons.casino_outlined,
+              height: 52,
+              fontSize: 17,
+              onPressed: () {
+                _sound.playCoinToss();
+                Navigator.of(dialogCtx).pop();
+                final randomPlayer = math.Random().nextBool() ? 1 : 2;
+                setState(() {
+                  _currentPlayer = randomPlayer;
+                });
+                _resetTurnTimer();
+                if (randomPlayer == 2 && widget.gameMode == GameMode.ai) {
+                  _triggerAiMove();
+                }
+              },
+            ),
+          ],
         ),
       ),
     );
@@ -522,67 +556,71 @@ class _GameScreenState extends State<GameScreen> {
     required String name,
     required String initial,
     required String subtitle,
-    required Color primaryColor,
-    required Color fillColor,
-    required Color accentColor,
+    required bool isPlayer1,
+    required bool isAi,
+    required bool highlighted,
     required VoidCallback onTap,
   }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: AppTheme.background,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppTheme.border, width: 1.2),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: fillColor,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: accentColor, width: 1.5),
+    return Semantics(
+      button: true,
+      label: '$name. $subtitle',
+      child: Material(
+        color: AppTheme.surface2,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          onTap: () {
+            _sound.playSelectBlip();
+            onTap();
+          },
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: highlighted ? AppTheme.playerBlue : AppTheme.border,
+                width: AppTheme.borderWidth,
               ),
-              alignment: Alignment.center,
-              child: Text(
-                initial,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  color: primaryColor,
+            ),
+            child: Row(
+              children: [
+                DotBoxAvatar(
+                  initial: initial,
+                  isAi: isAi,
+                  isPlayer1: isPlayer1,
+                  size: 44,
                 ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.textPrimary,
-                    ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        style: AppTheme.displayStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: AppTheme.bodyStyle(
+                          fontSize: 13,
+                          color: AppTheme.textMuted,
+                        ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    subtitle,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 22,
+                  color: AppTheme.textMuted,
+                ),
+              ],
             ),
-            Icon(Icons.arrow_forward_ios_rounded, size: 14, color: AppTheme.textSecondary),
-          ],
+          ),
         ),
       ),
     );
@@ -645,7 +683,6 @@ class _GameScreenState extends State<GameScreen> {
     if (_isBoardLocked) return;
     if (_claimedLines.containsKey(line.key)) return;
 
-    // Capture the moving player BEFORE _applyMove mutates _currentPlayer
     final movingPlayer = _currentPlayer;
     _applyMove(line, movingPlayer);
 
@@ -662,12 +699,20 @@ class _GameScreenState extends State<GameScreen> {
 
     _sound.playLineTap();
 
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
     setState(() {
       _claimedLines[line.key] = player;
       _lastPlayedLineKey = line.key;
       _previewLine = null;
       _hintLine = null;
     });
+
+    if (reduceMotion) {
+      _lineAnimController.value = 1.0;
+    } else {
+      _lineAnimController.forward(from: 0.0);
+    }
 
     // Check newly completed boxes
     final adjacentBoxes = AiEngine.getAdjacentBoxes(line, _effectiveGridSize);
@@ -691,6 +736,25 @@ class _GameScreenState extends State<GameScreen> {
       ),
     );
 
+    if (newlyCompleted.isNotEmpty) {
+      setState(() {
+        _recentlyCapturedBoxKeys
+          ..clear()
+          ..addAll(newlyCompleted.map((b) => '${b.row}_${b.col}'));
+        _justClaimedBox = true;
+      });
+      if (reduceMotion) {
+        _boxAnimController.value = 1.0;
+      } else {
+        _boxAnimController.forward(from: 0.0);
+      }
+    } else {
+      setState(() {
+        _recentlyCapturedBoxKeys.clear();
+        _justClaimedBox = false;
+      });
+    }
+
     final totalBoxes = _effectiveGridSize * _effectiveGridSize;
     if (_capturedBoxes.length >= totalBoxes) {
       _handleMatchEnd();
@@ -699,14 +763,12 @@ class _GameScreenState extends State<GameScreen> {
 
     if (newlyCompleted.isNotEmpty) {
       _sound.playBoxCapture(comboCount: newlyCompleted.length);
-      // BONUS TURN granted: currentPlayer remains the same!
       _resetTurnTimer();
 
       if (widget.gameMode == GameMode.ai && _currentPlayer == 2) {
         _triggerAiMove();
       }
     } else {
-      // Switch player
       setState(() {
         _currentPlayer = _currentPlayer == 1 ? 2 : 1;
       });
@@ -724,7 +786,7 @@ class _GameScreenState extends State<GameScreen> {
       _isAiThinking = true;
     });
 
-    final delay = widget.aiDifficulty == AiDifficulty.casual ? 500 : 700;
+    final delay = widget.aiDifficulty == AiDifficulty.casual ? 450 : 650;
     Future.delayed(Duration(milliseconds: delay), () {
       if (!mounted || _isGameOver || _currentPlayer != 2) return;
       final aiMove = AiEngine.chooseMove(
@@ -755,29 +817,44 @@ class _GameScreenState extends State<GameScreen> {
     final isTie = p1Score == p2Score;
     final p1Won = p1Score > p2Score;
 
+    if (!_statsRecorded) {
+      _statsRecorded = true;
+      final isLocalP1 = widget.gameMode != GameMode.online ||
+          widget.onlineRole == OnlineRole.host;
+      StatsService().recordMatch(
+        mode: widget.gameMode,
+        difficulty: widget.gameMode == GameMode.ai ? widget.aiDifficulty : null,
+        p1Score: p1Score,
+        p2Score: p2Score,
+        isLocalP1: isLocalP1,
+      );
+    }
+
     _confettiController.play();
     _sound.playMatchEnd(isTie: isTie, player1Won: p1Won);
 
-    Future.delayed(const Duration(milliseconds: 600), () {
+    Future.delayed(const Duration(milliseconds: 550), () {
       if (!mounted) return;
       showDialog(
         context: context,
         barrierDismissible: false,
+        barrierColor: AppTheme.overlay,
         builder: (context) => PostMatchDialog(
           p1Name: _p1DisplayName,
           p2Name: _p2DisplayName,
+          p1Initial: _p1DisplayInitial,
+          p2Initial: _p2DisplayInitial,
+          isAiMatch: widget.gameMode == GameMode.ai,
           p1Score: p1Score,
           p2Score: p2Score,
           totalMoves: _claimedLines.length,
           onPlayAgain: () {
             if (widget.gameMode == GameMode.online) {
-              Navigator.of(context).pop();
               _supabase.broadcastRematchRequest();
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Rematch proposed! Waiting for opponent to accept...'),
-                  duration: Duration(seconds: 4),
-                ),
+              showDotBoxSnackBar(
+                context,
+                'Rematch proposed! Waiting for opponent to accept...',
+                duration: const Duration(seconds: 4),
               );
             } else {
               _resetMatch();
@@ -788,8 +865,7 @@ class _GameScreenState extends State<GameScreen> {
               _supabase.broadcastForfeit();
               _supabase.leaveCurrentRoom();
             }
-            Navigator.of(context).pop(); // dismiss dialog
-            Navigator.of(context).pop(); // exit to home
+            Navigator.of(context).pop();
           },
         ),
       );
@@ -799,6 +875,7 @@ class _GameScreenState extends State<GameScreen> {
   void _undoMove() {
     if (_moveHistory.isEmpty || _isGameOver) return;
     if (widget.gameMode == GameMode.online) return;
+    _sound.playUndoBlip();
 
     if (widget.gameMode == GameMode.ai) {
       while (_moveHistory.isNotEmpty) {
@@ -813,7 +890,10 @@ class _GameScreenState extends State<GameScreen> {
       }
       setState(() {
         _currentPlayer = 1;
-        _lastPlayedLineKey = _moveHistory.isNotEmpty ? _moveHistory.last.line.key : null;
+        _lastPlayedLineKey =
+            _moveHistory.isNotEmpty ? _moveHistory.last.line.key : null;
+        _recentlyCapturedBoxKeys.clear();
+        _justClaimedBox = false;
         _previewLine = null;
         _hintLine = null;
       });
@@ -826,7 +906,10 @@ class _GameScreenState extends State<GameScreen> {
       }
       setState(() {
         _currentPlayer = last.player;
-        _lastPlayedLineKey = _moveHistory.isNotEmpty ? _moveHistory.last.line.key : null;
+        _lastPlayedLineKey =
+            _moveHistory.isNotEmpty ? _moveHistory.last.line.key : null;
+        _recentlyCapturedBoxKeys.clear();
+        _justClaimedBox = false;
         _previewLine = null;
         _hintLine = null;
       });
@@ -835,7 +918,10 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   void _giveHint() {
-    if (_isBoardLocked || _claimedLines.length == 2 * _effectiveGridSize * (_effectiveGridSize + 1)) {
+    if (widget.gameMode == GameMode.online ||
+        _isBoardLocked ||
+        _claimedLines.length ==
+            2 * _effectiveGridSize * (_effectiveGridSize + 1)) {
       return;
     }
     final hint = AiEngine.chooseMove(
@@ -844,11 +930,12 @@ class _GameScreenState extends State<GameScreen> {
       difficulty: AiDifficulty.tactical,
     );
     if (hint != null) {
+      _sound.playHintChime();
       setState(() {
         _hintLine = hint;
       });
       _hintTimer?.cancel();
-      _hintTimer = Timer(const Duration(milliseconds: 1500), () {
+      _hintTimer = Timer(const Duration(milliseconds: 1600), () {
         if (mounted) {
           setState(() {
             _hintLine = null;
@@ -858,6 +945,87 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
+  Future<void> _showPauseMenuDialog() async {
+    await showDialog<void>(
+      context: context,
+      barrierColor: AppTheme.overlay,
+      builder: (ctx) => DotBoxDialog(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Game Menu',
+              style: AppTheme.displayStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w700,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _headerTitle,
+              style: AppTheme.bodyStyle(
+                fontSize: 14,
+                color: AppTheme.textMuted,
+              ),
+            ),
+            const SizedBox(height: 22),
+            DotBoxPrimaryButton(
+              label: 'Resume',
+              onPressed: () => Navigator.of(ctx).pop(),
+              height: 52,
+              fontSize: 18,
+            ),
+            if (widget.gameMode != GameMode.online) ...[
+              const SizedBox(height: 10),
+              DotBoxSecondaryButton(
+                label: 'Restart',
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  _resetMatch();
+                },
+                height: 50,
+                fontSize: 18,
+              ),
+            ],
+            const SizedBox(height: 10),
+            DotBoxSecondaryButton(
+              label: 'Settings',
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await SettingsSheet.show(context);
+                if (mounted) setState(() {});
+              },
+              height: 50,
+              fontSize: 18,
+            ),
+            const SizedBox(height: 10),
+            DotBoxDestructiveButton(
+              label: 'Leave match',
+              outlined: true,
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                if (_claimedLines.isEmpty || _isGameOver) {
+                  if (widget.gameMode == GameMode.online) {
+                    _supabase.leaveCurrentRoom();
+                  }
+                  if (mounted) Navigator.of(context).pop();
+                  return;
+                }
+                final leave = await _showLeaveDialog();
+                if (leave && mounted) {
+                  Navigator.of(context).pop();
+                }
+              },
+              height: 50,
+              fontSize: 18,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<bool> _showLeaveDialog() async {
     final isOnlineActive = widget.gameMode == GameMode.online &&
         _onlineMatchState == OnlineMatchState.playing &&
@@ -865,67 +1033,73 @@ class _GameScreenState extends State<GameScreen> {
 
     final shouldLeave = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppTheme.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: AppTheme.border),
-        ),
-        title: Text(
-          isOnlineActive ? 'Leave & Forfeit Match?' : 'Leave Match?',
-          style: GoogleFonts.plusJakartaSans(
-            fontWeight: FontWeight.w800,
-            fontSize: 18,
-            color: AppTheme.textPrimary,
-          ),
-        ),
-        content: Text(
-          isOnlineActive
-              ? 'Leaving now will forfeit the game to your opponent.'
-              : 'Your match progress will be lost. Are you sure you want to exit?',
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 14,
-            color: AppTheme.textSecondary,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(
-              'Stay',
-              style: GoogleFonts.plusJakartaSans(
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textSecondary,
-              ),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (isOnlineActive) {
-                _supabase.broadcastForfeit();
-                _supabase.leaveCurrentRoom();
-              }
-              Navigator.of(context).pop(true);
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.p2Primary,
-              foregroundColor: Colors.white,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            child: Text(
-              isOnlineActive ? 'Forfeit' : 'Leave Match',
-              style: GoogleFonts.plusJakartaSans(
+      barrierColor: AppTheme.overlay,
+      builder: (ctx) => DotBoxDialog(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              isOnlineActive ? 'Forfeit match?' : 'Leave match?',
+              style: AppTheme.displayStyle(
+                fontSize: 26,
                 fontWeight: FontWeight.w700,
               ),
+              textAlign: TextAlign.center,
             ),
-          ),
-        ],
+            const SizedBox(height: 8),
+            Text(
+              isOnlineActive
+                  ? 'Leaving now will forfeit the game to your opponent.'
+                  : 'Your match progress will be lost.',
+              style: AppTheme.bodyStyle(
+                fontSize: 14,
+                color: AppTheme.textMuted,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 22),
+            DotBoxDestructiveButton(
+              label: isOnlineActive ? 'Forfeit & Leave' : 'Leave match',
+              onPressed: () {
+                if (isOnlineActive) {
+                  _supabase.broadcastForfeit();
+                  _supabase.leaveCurrentRoom();
+                }
+                Navigator.of(ctx).pop(true);
+              },
+              height: 52,
+              fontSize: 18,
+            ),
+            const SizedBox(height: 10),
+            DotBoxSecondaryButton(
+              label: 'Stay',
+              onPressed: () => Navigator.of(ctx).pop(false),
+              height: 50,
+              fontSize: 18,
+            ),
+          ],
+        ),
       ),
     );
     return shouldLeave ?? false;
+  }
+
+  String get _headerTitle {
+    switch (widget.gameMode) {
+      case GameMode.ai:
+        switch (widget.aiDifficulty) {
+          case AiDifficulty.casual:
+            return 'Casual AI';
+          case AiDifficulty.tactical:
+            return 'Tactical AI';
+          case AiDifficulty.master:
+            return 'Master AI';
+        }
+      case GameMode.passAndPlay:
+        return 'Pass & Play';
+      case GameMode.online:
+        return 'Room ${widget.roomCode ?? '----'}';
+    }
   }
 
   @override
@@ -934,6 +1108,7 @@ class _GameScreenState extends State<GameScreen> {
     final p2Score = _capturedBoxes.values.where((p) => p == 2).length;
     final totalBoxes = _effectiveGridSize * _effectiveGridSize;
     final boxesLeft = totalBoxes - _capturedBoxes.length;
+    final totalLines = 2 * _effectiveGridSize * (_effectiveGridSize + 1);
 
     final isOnlineLobby = widget.gameMode == GameMode.online &&
         _onlineMatchState != OnlineMatchState.playing;
@@ -958,82 +1133,79 @@ class _GameScreenState extends State<GameScreen> {
             SafeArea(
               child: Column(
                 children: [
-                  // Top Match Bar
-                  _buildTopMatchBar(),
+                  // Header
+                  _buildHeader(isOnlineLobby),
 
                   if (isOnlineLobby)
                     Expanded(child: _buildOnlineLobbyView())
                   else ...[
                     // Scoreboard
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppTheme.screenPaddingH,
+                      ),
                       child: _buildScoreboard(
                         p1Score: p1Score,
                         p2Score: p2Score,
-                        totalBoxes: totalBoxes,
-                        p2DisplayName: _p2DisplayName,
                       ),
                     ),
+                    const SizedBox(height: 14),
 
-                    // Boxes Left & Active Player Move Banner (Image 1 reference)
+                    // Status row + segmented progress strip
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                      child: _buildBoxesLeftCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppTheme.screenPaddingH,
+                      ),
+                      child: _buildStatusAndProgress(
                         boxesLeft: boxesLeft,
                         totalBoxes: totalBoxes,
-                        p1Score: p1Score,
-                        p2Score: p2Score,
-                        p2DisplayName: _p2DisplayName,
+                        totalLines: totalLines,
                       ),
                     ),
 
-                    // Offline / Connection Issue Alert Banner
                     if (widget.gameMode == GameMode.online)
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+                        padding: const EdgeInsets.fromLTRB(
+                          AppTheme.screenPaddingH,
+                          8,
+                          AppTheme.screenPaddingH,
+                          0,
+                        ),
                         child: _buildOnlineStatusBanner(),
                       ),
 
-                    // Center Game Board Area
+                    // Board Panel
                     Expanded(
                       child: Center(
                         child: Padding(
-                          padding: const EdgeInsets.all(20.0),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppTheme.screenPaddingH,
+                            vertical: 14,
+                          ),
                           child: AspectRatio(
                             aspectRatio: 1.0,
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 250),
+                            child: Container(
+                              padding: const EdgeInsets.all(20),
                               decoration: BoxDecoration(
                                 color: AppTheme.surface,
-                                borderRadius: BorderRadius.circular(20),
+                                borderRadius: BorderRadius.circular(
+                                    AppTheme.radiusBoard),
                                 border: Border.all(
-                                  color: _currentPlayer == 1
-                                      ? AppTheme.p1Accent.withValues(alpha: 0.55)
-                                      : AppTheme.p2Accent.withValues(alpha: 0.55),
-                                  width: 2.0,
+                                  color: AppTheme.border,
+                                  width: AppTheme.borderWidth,
                                 ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: (_currentPlayer == 1
-                                            ? AppTheme.p1Primary
-                                            : AppTheme.p2Primary)
-                                        .withValues(alpha: 0.08),
-                                    blurRadius: 18,
-                                    offset: const Offset(0, 6),
-                                  ),
-                                ],
                               ),
                               child: LayoutBuilder(
                                 builder: (context, constraints) {
                                   return GestureDetector(
                                     behavior: HitTestBehavior.opaque,
                                     onPanDown: (details) {
-                                      _handleTouch(
-                                          details.localPosition, constraints.biggest);
+                                      _handleTouch(details.localPosition,
+                                          constraints.biggest);
                                     },
                                     onPanUpdate: (details) {
-                                      _handleTouch(
-                                          details.localPosition, constraints.biggest);
+                                      _handleTouch(details.localPosition,
+                                          constraints.biggest);
                                     },
                                     onPanEnd: (_) {
                                       if (_previewLine != null) {
@@ -1046,25 +1218,40 @@ class _GameScreenState extends State<GameScreen> {
                                       });
                                     },
                                     onTapUp: (details) {
-                                      _handleTouch(
-                                          details.localPosition, constraints.biggest);
+                                      _handleTouch(details.localPosition,
+                                          constraints.biggest);
                                       if (_previewLine != null) {
                                         _onLineSelected(_previewLine!);
                                       }
                                     },
-                                    child: CustomPaint(
-                                      size: constraints.biggest,
-                                      painter: _BoardPainter(
-                                        gridSize: _effectiveGridSize,
-                                        claimedLines: _claimedLines,
-                                        capturedBoxes: _capturedBoxes,
-                                        previewLine: _previewLine,
-                                        hintLine: _hintLine,
-                                        lastPlayedLineKey: _lastPlayedLineKey,
-                                        activePlayer: _currentPlayer,
-                                        p1Initial: _p1DisplayInitial,
-                                        p2Initial: _p2DisplayInitial,
-                                      ),
+                                    child: AnimatedBuilder(
+                                      animation: Listenable.merge([
+                                        _lineAnimController,
+                                        _boxAnimController,
+                                      ]),
+                                      builder: (context, _) {
+                                        return CustomPaint(
+                                          size: constraints.biggest,
+                                          painter: _BoardPainter(
+                                            gridSize: _effectiveGridSize,
+                                            claimedLines: _claimedLines,
+                                            capturedBoxes: _capturedBoxes,
+                                            previewLine: _previewLine,
+                                            hintLine: _hintLine,
+                                            lastPlayedLineKey:
+                                                _lastPlayedLineKey,
+                                            lineAnimProgress:
+                                                _lineAnimController.value,
+                                            recentlyCapturedBoxKeys:
+                                                _recentlyCapturedBoxKeys,
+                                            boxAnimProgress:
+                                                _boxAnimController.value,
+                                            activePlayer: _currentPlayer,
+                                            p1Initial: _p1DisplayInitial,
+                                            p2Initial: _p2DisplayInitial,
+                                          ),
+                                        );
+                                      },
                                     ),
                                   );
                                 },
@@ -1074,6 +1261,48 @@ class _GameScreenState extends State<GameScreen> {
                         ),
                       ),
                     ),
+
+                    // Bottom Bar: Undo + Show hint (local & AI modes only)
+                    if (widget.gameMode != GameMode.online)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppTheme.screenPaddingH,
+                          4,
+                          AppTheme.screenPaddingH,
+                          AppTheme.screenPaddingBottom,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              flex: 4,
+                              child: DotBoxSecondaryButton(
+                                label: 'Undo',
+                                icon: Icons.undo_rounded,
+                                height: 54,
+                                fontSize: 18,
+                                onPressed:
+                                    _moveHistory.isNotEmpty && !_isBoardLocked
+                                        ? _undoMove
+                                        : null,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              flex: 6,
+                              child: DotBoxPrimaryButton(
+                                label: 'Show hint',
+                                icon: Icons.lightbulb_outline_rounded,
+                                height: 54,
+                                fontSize: 18,
+                                borderRadius: AppTheme.radiusBottomBtn,
+                                onPressed: !_isBoardLocked ? _giveHint : null,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      const SizedBox(height: AppTheme.screenPaddingBottom),
                   ],
                 ],
               ),
@@ -1087,11 +1316,11 @@ class _GameScreenState extends State<GameScreen> {
                 blastDirectionality: BlastDirectionality.explosive,
                 shouldLoop: false,
                 colors: const [
-                  AppTheme.p1Primary,
-                  AppTheme.p2Primary,
-                  AppTheme.goldAccent,
+                  AppTheme.playerBlue,
+                  AppTheme.aiCoral,
+                  AppTheme.primaryYellow,
                 ],
-                numberOfParticles: 40,
+                numberOfParticles: 36,
                 gravity: 0.18,
                 emissionFrequency: 0.05,
               ),
@@ -1102,15 +1331,24 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
-  Widget _buildTopMatchBar() {
+  Widget _buildHeader(bool isOnlineLobby) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: const EdgeInsets.fromLTRB(
+        AppTheme.screenPaddingH,
+        AppTheme.screenPaddingTop - 6,
+        AppTheme.screenPaddingH,
+        14,
+      ),
       child: Row(
         children: [
-          // Back button
-          IconButton(
+          DotBoxIconButton(
+            icon: Icons.chevron_left_rounded,
+            semanticLabel: 'Back',
             onPressed: () async {
-              if (_claimedLines.isEmpty || _isGameOver) {
+              if (_claimedLines.isEmpty || _isGameOver || isOnlineLobby) {
+                if (widget.gameMode == GameMode.online) {
+                  _supabase.leaveCurrentRoom();
+                }
                 Navigator.of(context).pop();
                 return;
               }
@@ -1120,59 +1358,35 @@ class _GameScreenState extends State<GameScreen> {
                 navigator.pop();
               }
             },
-            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
-            tooltip: 'Leave Match',
           ),
-          const Spacer(),
-
-          // Undo button (vs AI & Local 2P)
-          if (widget.gameMode != GameMode.online)
-            IconButton(
-              onPressed: _moveHistory.isNotEmpty && !_isBoardLocked ? _undoMove : null,
-              icon: const Icon(Icons.undo_rounded, size: 22),
-              tooltip: 'Undo Move',
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _headerTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTheme.displayStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  '$_effectiveGridSize×$_effectiveGridSize board',
+                  style: AppTheme.bodyStyle(
+                    fontSize: 13,
+                    color: AppTheme.textMuted,
+                  ),
+                ),
+              ],
             ),
-
-          // Hint button
-          IconButton(
-            onPressed: !_isBoardLocked ? _giveHint : null,
-            icon: const Icon(Icons.lightbulb_outline_rounded, size: 22),
-            tooltip: 'Show Safe Edge Hint',
           ),
-
-          // Theme toggle
-          IconButton(
-            onPressed: () {
-              SettingsService().toggleDarkMode();
-              setState(() {});
-            },
-            icon: Icon(
-              SettingsService().isDarkMode
-                  ? Icons.dark_mode_rounded
-                  : Icons.light_mode_rounded,
-              size: 22,
-            ),
-            tooltip: 'Toggle Dark Mode',
-          ),
-
-          // Mute toggle
-          IconButton(
-            onPressed: () async {
-              await _sound.toggleMute();
-              setState(() {});
-            },
-            icon: Icon(
-              _sound.isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-              size: 22,
-            ),
-            tooltip: 'Toggle Sound',
-          ),
-
-          // Settings gear
-          IconButton(
-            onPressed: () => SettingsSheet.show(context),
-            icon: const Icon(Icons.settings_outlined, size: 22),
-            tooltip: 'Settings',
+          DotBoxIconButton(
+            icon: Icons.tune_rounded,
+            semanticLabel: 'Match menu and settings',
+            onPressed: _showPauseMenuDialog,
           ),
         ],
       ),
@@ -1182,196 +1396,264 @@ class _GameScreenState extends State<GameScreen> {
   Widget _buildScoreboard({
     required int p1Score,
     required int p2Score,
-    required int totalBoxes,
-    required String p2DisplayName,
   }) {
-    final isP1Active = _currentPlayer == 1;
+    final isP1Active = _currentPlayer == 1 && !_isGameOver;
+    final isP2Active = _currentPlayer == 2 && !_isGameOver;
 
     return Row(
       children: [
-        // Player 1 Card
         Expanded(
-          child: _buildPlayerCard(
+          child: _buildPlayerScoreCard(
             name: _p1DisplayName,
             initial: _p1DisplayInitial,
             score: p1Score,
-            color: AppTheme.p1Primary,
-            fillColor: AppTheme.p1Fill,
-            accentColor: AppTheme.p1Accent,
+            isPlayer1: true,
+            isAi: false,
             isActive: isP1Active,
           ),
         ),
         const SizedBox(width: 12),
-        // Player 2 / AI Card
         Expanded(
-          child: _buildPlayerCard(
+          child: _buildPlayerScoreCard(
             name: _p2DisplayName,
             initial: _p2DisplayInitial,
             score: p2Score,
-            color: AppTheme.p2Primary,
-            fillColor: AppTheme.p2Fill,
-            accentColor: AppTheme.p2Accent,
-            isActive: !isP1Active,
+            isPlayer1: false,
+            isAi: widget.gameMode == GameMode.ai,
+            isActive: isP2Active,
           ),
         ),
       ],
     );
   }
 
-  Widget _buildBoxesLeftCard({
-    required int boxesLeft,
-    required int totalBoxes,
-    required int p1Score,
-    required int p2Score,
-    required String p2DisplayName,
+  Widget _buildPlayerScoreCard({
+    required String name,
+    required String initial,
+    required int score,
+    required bool isPlayer1,
+    required bool isAi,
+    required bool isActive,
   }) {
-    final isP1Active = _currentPlayer == 1;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final accent = isPlayer1 ? AppTheme.playerBlue : AppTheme.aiCoral;
+    final accentText =
+        isPlayer1 ? AppTheme.playerBlueText : AppTheme.aiCoralText;
+    final activeBg = isPlayer1
+        ? AppTheme.selectedCardBg
+        : (AppTheme.isDark
+            ? const Color(0xFF1F1215)
+            : const Color(0xFFFFEEF1));
 
-    String moveText;
-    if (_isGameOver) {
-      moveText = 'Match Finished';
-    } else if (widget.gameMode == GameMode.online) {
-      final isMyTurn = (widget.onlineRole == OnlineRole.host && _currentPlayer == 1) ||
-          (widget.onlineRole == OnlineRole.join && _currentPlayer == 2);
-      final activePlayerName = _currentPlayer == 1 ? _p1DisplayName : _p2DisplayName;
-      moveText = isMyTurn ? 'Your Move' : "$activePlayerName's Move";
-    } else if (widget.gameMode == GameMode.ai && (_currentPlayer == 2 || _isAiThinking)) {
-      moveText = 'AI Thinking...';
-    } else {
-      moveText = isP1Active ? "$_p1DisplayName's Move" : "$_p2DisplayName's Move";
-    }
-
-    final activeColor = isP1Active ? AppTheme.p1Primary : AppTheme.p2Primary;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+    return AnimatedContainer(
+      duration:
+          reduceMotion ? Duration.zero : const Duration(milliseconds: 160),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.border, width: 1.2),
-        boxShadow: [
-          BoxShadow(
-            color: AppTheme.textPrimary.withValues(alpha: 0.03),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        color: isActive ? activeBg : AppTheme.surface,
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+        border: Border.all(
+          color: isActive ? accent : AppTheme.border,
+          width: AppTheme.borderWidth,
+        ),
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                '$boxesLeft ${boxesLeft == 1 ? "box" : "boxes"} left',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.textPrimary,
-                  letterSpacing: -0.2,
-                ),
+              DotBoxAvatar(
+                initial: initial,
+                isAi: isAi,
+                isPlayer1: isPlayer1,
+                size: 32,
               ),
-              Row(
-                children: [
-                  Container(
-                    width: 9,
-                    height: 9,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: activeColor,
-                    ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTheme.bodyStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textPrimary,
                   ),
-                  const SizedBox(width: 7),
-                  Text(
-                    moveText,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: activeColor,
-                    ),
-                  ),
-                  if (_settings.turnTimerSeconds > 0 && !_isGameOver) ...[
-                    const SizedBox(width: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: _timeRemaining <= 5
-                            ? AppTheme.p2Fill
-                            : AppTheme.background,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: _timeRemaining <= 5
-                              ? AppTheme.p2Primary.withValues(alpha: 0.5)
-                              : AppTheme.border,
-                        ),
-                      ),
-                      child: Text(
-                        '${_timeRemaining}s',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: _timeRemaining <= 5
-                              ? AppTheme.p2Primary
-                              : AppTheme.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          // Clean progress bar
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: Container(
-              height: 6,
-              color: AppTheme.border,
-              child: Row(
-                children: [
-                  Expanded(
-                    flex: p1Score,
-                    child: Container(color: AppTheme.p1Primary),
-                  ),
-                  Expanded(
-                    flex: math.max(0, totalBoxes - p1Score - p2Score),
-                    child: Container(color: AppTheme.background),
-                  ),
-                  Expanded(
-                    flex: p2Score,
-                    child: Container(color: AppTheme.p2Primary),
-                  ),
-                ],
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '$score',
+                style: AppTheme.displayStyle(
+                  fontSize: 44,
+                  fontWeight: FontWeight.w700,
+                  color: accentText,
+                  height: 1.0,
+                  tabularFigures: true,
+                ),
               ),
-            ),
+              const Spacer(),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  isActive ? 'YOUR MOVE' : 'WAITING',
+                  style: AppTheme.bodyStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 11 * 0.06,
+                    color: accentText,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
 
+  Widget _buildStatusAndProgress({
+    required int boxesLeft,
+    required int totalBoxes,
+    required int totalLines,
+  }) {
+    String chipText;
+    if (_isGameOver) {
+      chipText = 'Match finished';
+    } else if (_justClaimedBox) {
+      chipText = 'Box! Go again';
+    } else if (widget.gameMode == GameMode.online) {
+      final isMyTurn = (widget.onlineRole == OnlineRole.host &&
+              _currentPlayer == 1) ||
+          (widget.onlineRole == OnlineRole.join && _currentPlayer == 2);
+      final activeName =
+          _currentPlayer == 1 ? _p1DisplayName : _p2DisplayName;
+      chipText = isMyTurn ? 'Your move' : "$activeName's move";
+    } else if (widget.gameMode == GameMode.ai &&
+        (_currentPlayer == 2 || _isAiThinking)) {
+      chipText = 'AI thinking...';
+    } else {
+      final activeName =
+          _currentPlayer == 1 ? _p1DisplayName : _p2DisplayName;
+      chipText = "$activeName's move";
+    }
+
+    // Build ordered list of claimed box owners for the progress strip
+    final owners = _capturedBoxes.values.toList();
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '$boxesLeft ${boxesLeft == 1 ? 'box' : 'boxes'} left · ${_claimedLines.length} of $totalLines lines',
+                style: AppTheme.bodyStyle(
+                  fontSize: 13,
+                  color: AppTheme.textMuted,
+                ),
+              ),
+            ),
+            if (_settings.turnTimerSeconds > 0 && !_isGameOver) ...[
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: _timeRemaining <= 5
+                      ? AppTheme.aiCoral
+                      : AppTheme.surface2,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${_timeRemaining}s',
+                  style: AppTheme.bodyStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: _timeRemaining <= 5
+                        ? AppTheme.inkOnAccent
+                        : AppTheme.textSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: _justClaimedBox && !_isGameOver
+                    ? AppTheme.primaryYellow
+                    : AppTheme.surface2,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                chipText,
+                style: AppTheme.bodyStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: _justClaimedBox && !_isGameOver
+                      ? AppTheme.inkOnYellow
+                      : AppTheme.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        // Segmented progress strip: 1 segment per box
+        Row(
+          children: [
+            for (int i = 0; i < totalBoxes; i++) ...[
+              if (i > 0) const SizedBox(width: 4),
+              Expanded(
+                child: Container(
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: i < owners.length
+                        ? (owners[i] == 1
+                            ? AppTheme.playerBlue
+                            : AppTheme.aiCoral)
+                        : AppTheme.border,
+                    borderRadius:
+                        BorderRadius.circular(AppTheme.radiusProgressSeg),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _buildOnlineStatusBanner() {
     if (!_isOpponentOnline) {
       return Container(
-        margin: const EdgeInsets.only(top: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: const Color(0xFFFEF2F2),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFFCA5A5), width: 1),
+          color: AppTheme.surface2,
+          borderRadius: BorderRadius.circular(AppTheme.radiusInput),
+          border: Border.all(
+            color: AppTheme.aiCoral,
+            width: AppTheme.borderWidth,
+          ),
         ),
         child: Row(
           children: [
-            const Icon(Icons.wifi_off_rounded, color: AppTheme.p2Primary, size: 16),
+            Icon(Icons.wifi_off_rounded,
+                color: AppTheme.aiCoralText, size: 18),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Opponent went offline! Victory in ${_disconnectCountdown}s...',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.p2Primary,
+                'Opponent offline · Victory in ${_disconnectCountdown}s',
+                style: AppTheme.bodyStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: AppTheme.aiCoralText,
                 ),
               ),
             ),
@@ -1382,24 +1664,33 @@ class _GameScreenState extends State<GameScreen> {
 
     if (_connectionStatus == 'error' || _connectionStatus == 'disconnected') {
       return Container(
-        margin: const EdgeInsets.only(top: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: const Color(0xFFFFFBEB),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFFCD34D), width: 1),
+          color: AppTheme.surface2,
+          borderRadius: BorderRadius.circular(AppTheme.radiusInput),
+          border: Border.all(
+            color: AppTheme.primaryYellow,
+            width: AppTheme.borderWidth,
+          ),
         ),
         child: Row(
           children: [
-            const Icon(Icons.sync_problem_rounded, color: AppTheme.amberWarning, size: 16),
+            Container(
+              width: 8,
+              height: 8,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppTheme.primaryYellow,
+              ),
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Network issue detected. Reconnecting...',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFF92400E),
+                'Connection lost. Reconnecting...',
+                style: AppTheme.bodyStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: AppTheme.textPrimary,
                 ),
               ),
             ),
@@ -1411,86 +1702,6 @@ class _GameScreenState extends State<GameScreen> {
     return const SizedBox.shrink();
   }
 
-  Widget _buildPlayerCard({
-    required String name,
-    required String initial,
-    required int score,
-    required Color color,
-    required Color fillColor,
-    required Color accentColor,
-    required bool isActive,
-  }) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isActive ? color : AppTheme.border,
-          width: isActive ? 2.0 : 1.0,
-        ),
-        boxShadow: isActive
-            ? [
-                BoxShadow(
-                  color: color.withValues(alpha: 0.12),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-              ]
-            : null,
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: fillColor,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: accentColor, width: 1.5),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              initial,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                color: color,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.textPrimary,
-                  ),
-                ),
-                Text(
-                  '$score pts',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: color,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _handleTouch(Offset touch, Size boardSize) {
     if (_isBoardLocked) return;
 
@@ -1499,9 +1710,9 @@ class _GameScreenState extends State<GameScreen> {
     final step = gridWidth / _effectiveGridSize;
 
     LineKey? closest;
-    double minDistance = 28.0; // 28px hit radius
+    double minDistance = math.max(24.0, step * 0.36);
 
-    // 1. Check Horizontal lines: (gridSize + 1) rows, gridSize cols
+    // 1. Horizontal lines
     for (int r = 0; r <= _effectiveGridSize; r++) {
       final y = padding + r * step;
       for (int c = 0; c < _effectiveGridSize; c++) {
@@ -1515,9 +1726,11 @@ class _GameScreenState extends State<GameScreen> {
         if (touch.dx >= x1 && touch.dx <= x2) {
           dist = (touch.dy - y).abs();
         } else if (touch.dx < x1) {
-          dist = math.sqrt(math.pow(touch.dx - x1, 2) + math.pow(touch.dy - y, 2));
+          dist = math.sqrt(
+              math.pow(touch.dx - x1, 2) + math.pow(touch.dy - y, 2));
         } else {
-          dist = math.sqrt(math.pow(touch.dx - x2, 2) + math.pow(touch.dy - y, 2));
+          dist = math.sqrt(
+              math.pow(touch.dx - x2, 2) + math.pow(touch.dy - y, 2));
         }
 
         if (dist < minDistance) {
@@ -1527,7 +1740,7 @@ class _GameScreenState extends State<GameScreen> {
       }
     }
 
-    // 2. Check Vertical lines: gridSize rows, (gridSize + 1) cols
+    // 2. Vertical lines
     for (int r = 0; r < _effectiveGridSize; r++) {
       final y1 = padding + r * step;
       final y2 = y1 + step;
@@ -1541,9 +1754,11 @@ class _GameScreenState extends State<GameScreen> {
         if (touch.dy >= y1 && touch.dy <= y2) {
           dist = (touch.dx - x).abs();
         } else if (touch.dy < y1) {
-          dist = math.sqrt(math.pow(touch.dx - x, 2) + math.pow(touch.dy - y1, 2));
+          dist = math.sqrt(
+              math.pow(touch.dx - x, 2) + math.pow(touch.dy - y1, 2));
         } else {
-          dist = math.sqrt(math.pow(touch.dx - x, 2) + math.pow(touch.dy - y2, 2));
+          dist = math.sqrt(
+              math.pow(touch.dx - x, 2) + math.pow(touch.dy - y2, 2));
         }
 
         if (dist < minDistance) {
@@ -1561,369 +1776,364 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Widget _buildOnlineLobbyView() {
+    final code = (widget.roomCode ?? '----').padRight(4, '-');
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final blobAsset = isDark
+        ? 'lib/assets/Idle_AI_Blob.json'
+        : 'lib/assets/Idle_AI_Blob light mode.json';
+
     return Center(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24.0),
+        padding: const EdgeInsets.symmetric(horizontal: AppTheme.screenPaddingH),
         child: Container(
-          padding: const EdgeInsets.all(26),
+          padding: const EdgeInsets.all(24),
           decoration: BoxDecoration(
             color: AppTheme.surface,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: AppTheme.border),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.04),
-                blurRadius: 20,
-                offset: const Offset(0, 8),
-              ),
-            ],
+            borderRadius: BorderRadius.circular(AppTheme.radiusDialog),
+            border: Border.all(
+              color: AppTheme.border,
+              width: AppTheme.borderWidth,
+            ),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (_onlineMatchState == OnlineMatchState.waitingForOpponent) ...[
-                // Host Waiting Lobby
-                Container(
-                  width: 58,
-                  height: 58,
-                  decoration: BoxDecoration(
-                    color: AppTheme.p1Fill,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: AppTheme.p1Accent),
-                  ),
-                  child: const Icon(
-                    Icons.wifi_tethering_rounded,
-                    color: AppTheme.p1Primary,
-                    size: 30,
+                SizedBox(
+                  width: 110,
+                  height: 110,
+                  child: Lottie.asset(
+                    blobAsset,
+                    fit: BoxFit.contain,
+                    repeat: true,
+                    animate: !reduceMotion,
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 8),
                 Text(
-                  'Waiting for Opponent',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.textPrimary,
+                  'Room $code',
+                  style: AppTheme.displayStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                    tabularFigures: true,
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 Text(
-                  'Share this 4-digit code with your friend to connect:',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    color: AppTheme.textSecondary,
+                  'Share this code with your friend to start the match.',
+                  style: AppTheme.bodyStyle(
+                    fontSize: 14,
+                    color: AppTheme.textMuted,
                   ),
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 18),
-
-                // Room Code Box
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.background,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppTheme.border, width: 1.5),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        widget.roomCode ?? '----',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 6.0,
-                          color: AppTheme.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      IconButton(
-                        onPressed: () {
-                          Clipboard.setData(ClipboardData(text: widget.roomCode ?? ''));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Room code copied to clipboard!'),
-                              duration: Duration(seconds: 1),
-                            ),
-                          );
-                        },
-                        tooltip: 'Copy Code',
-                        icon: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: AppTheme.surface,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: AppTheme.border),
-                          ),
-                          child: const Icon(Icons.copy_rounded, size: 18),
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                // Match details chip
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.background,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppTheme.border),
-                  ),
-                  child: Text(
-                    '$_effectiveGridSize×$_effectiveGridSize Boxes (${_effectiveGridSize + 1}×${_effectiveGridSize + 1} Dots) • Host: $_p1DisplayName',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                ),
                 const SizedBox(height: 20),
-
-                // Pulsing indicator
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation(AppTheme.p1Primary),
+                    for (int i = 0; i < 4; i++) ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      Container(
+                        width: 44,
+                        height: 60,
+                        decoration: BoxDecoration(
+                          color: AppTheme.background,
+                          borderRadius: BorderRadius.circular(
+                              AppTheme.radiusRoomCodeTile),
+                          border: Border.all(
+                            color: AppTheme.borderStrong,
+                            width: AppTheme.borderWidth,
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          code[i],
+                          style: AppTheme.displayStyle(
+                            fontSize: 30,
+                            fontWeight: FontWeight.w700,
+                            tabularFigures: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 10),
+                    DotBoxIconButton(
+                      icon: Icons.copy_rounded,
+                      semanticLabel: 'Copy room code',
+                      onPressed: () {
+                        Clipboard.setData(
+                            ClipboardData(text: widget.roomCode ?? ''));
+                        showDotBoxSnackBar(context, 'Room code copied!');
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: AppTheme.primaryYellow,
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Text(
-                      'Listening for Player 2 to join...',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.p1Primary,
+                      'Waiting for opponent...',
+                      style: AppTheme.bodyStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: _hostWaitRemaining <= 15
+                            ? AppTheme.aiCoral
+                            : AppTheme.surface2,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: _hostWaitRemaining <= 15
+                              ? AppTheme.aiCoral
+                              : AppTheme.border,
+                          width: 1.5,
+                        ),
+                      ),
+                      child: Text(
+                        '${_hostWaitRemaining}s',
+                        style: AppTheme.displayStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: _hostWaitRemaining <= 15
+                              ? AppTheme.inkOnAccent
+                              : AppTheme.textPrimary,
+                          tabularFigures: true,
+                        ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 18),
-
-                // Leave Room Button
-                TextButton(
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius:
+                      BorderRadius.circular(AppTheme.radiusProgressSeg),
+                  child: LinearProgressIndicator(
+                    value: (_hostWaitRemaining / 180.0).clamp(0.0, 1.0),
+                    minHeight: 6,
+                    backgroundColor: AppTheme.border,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      _hostWaitRemaining <= 15
+                          ? AppTheme.aiCoral
+                          : AppTheme.primaryYellow,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                DotBoxSecondaryButton(
+                  label: 'Cancel',
                   onPressed: () {
+                    _hostWaitTimer?.cancel();
                     _supabase.leaveCurrentRoom();
                     Navigator.of(context).pop();
                   },
-                  child: Text(
-                    'Cancel & Leave Room',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.p2Primary,
-                    ),
-                  ),
+                  height: 52,
+                  fontSize: 18,
                 ),
               ] else if (_onlineMatchState == OnlineMatchState.connecting) ...[
-                // Joiner Connecting
                 const SizedBox(
-                  width: 48,
-                  height: 48,
+                  width: 40,
+                  height: 40,
                   child: CircularProgressIndicator(
                     strokeWidth: 3,
-                    valueColor: AlwaysStoppedAnimation(AppTheme.p2Primary),
+                    valueColor: AlwaysStoppedAnimation(AppTheme.primaryYellow),
                   ),
                 ),
                 const SizedBox(height: 18),
                 Text(
-                  'Connecting to Room ${widget.roomCode}',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.textPrimary,
+                  'Connecting to room...',
+                  style: AppTheme.displayStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Verifying Host and establishing Realtime synchronization...',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    color: AppTheme.textSecondary,
+                  'Room $code',
+                  style: AppTheme.bodyStyle(
+                    fontSize: 14,
+                    color: AppTheme.textMuted,
                   ),
-                  textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 20),
-                TextButton(
+                const SizedBox(height: 22),
+                DotBoxSecondaryButton(
+                  label: 'Cancel',
                   onPressed: () {
                     _supabase.leaveCurrentRoom();
                     Navigator.of(context).pop();
                   },
-                  child: Text(
-                    'Cancel',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
+                  height: 50,
+                  fontSize: 18,
                 ),
               ] else if (_onlineMatchState == OnlineMatchState.ready) ...[
-                // Match Ready Handshake Complete
                 Container(
-                  width: 58,
-                  height: 58,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFDCFCE7),
+                  width: 56,
+                  height: 56,
+                  decoration: const BoxDecoration(
+                    color: AppTheme.primaryYellow,
                     shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFF86EFAC)),
                   ),
                   child: const Icon(
-                    Icons.check_circle_rounded,
-                    color: Color(0xFF16A34A),
-                    size: 32,
+                    Icons.check_rounded,
+                    color: AppTheme.inkOnYellow,
+                    size: 30,
                   ),
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Opponent Connected!',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.textPrimary,
+                  'Opponent connected!',
+                  style: AppTheme.displayStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '$_p1DisplayName (Sky Blue) vs $_p2DisplayName (Bright Red)',
-                  style: GoogleFonts.plusJakartaSans(
+                  '$_p1DisplayName vs $_p2DisplayName · $_effectiveGridSize×$_effectiveGridSize board',
+                  style: AppTheme.bodyStyle(
                     fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.p1Primary,
+                    color: AppTheme.textMuted,
                   ),
                   textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Board: $_effectiveGridSize×$_effectiveGridSize Boxes. Starting match now...',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    color: AppTheme.textSecondary,
-                  ),
                 ),
               ] else if (_onlineMatchState == OnlineMatchState.roomNotFound) ...[
-                // Room Not Found
                 Container(
-                  width: 58,
-                  height: 58,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFEF2F2),
+                  width: 56,
+                  height: 56,
+                  decoration: const BoxDecoration(
+                    color: AppTheme.aiCoral,
                     shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFFCA5A5)),
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.search_off_rounded,
-                    color: AppTheme.p2Primary,
-                    size: 30,
+                    color: AppTheme.inkOnAccent,
+                    size: 28,
                   ),
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Room Not Found',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.textPrimary,
+                  'Room not found',
+                  style: AppTheme.displayStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'No active Host found for room code "${widget.roomCode}". Please ensure the Host has created the room first.',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    color: AppTheme.textSecondary,
+                  'No active host found for code "$code". Check the code and try again.',
+                  style: AppTheme.bodyStyle(
+                    fontSize: 14,
+                    color: AppTheme.textMuted,
                   ),
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 20),
-                ElevatedButton(
+                const SizedBox(height: 22),
+                DotBoxPrimaryButton(
+                  label: 'Back to Home',
                   onPressed: () {
                     _supabase.leaveCurrentRoom();
                     Navigator.of(context).pop();
                   },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.textPrimary,
-                    foregroundColor: AppTheme.onPrimary,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                  height: 52,
+                  fontSize: 18,
+                ),
+              ] else if (_onlineMatchState == OnlineMatchState.hostTimedOut) ...[
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: const BoxDecoration(
+                    color: AppTheme.aiCoral,
+                    shape: BoxShape.circle,
                   ),
-                  child: Text(
-                    'Back to Home',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.onPrimary,
-                    ),
+                  child: Icon(
+                    Icons.timer_off_rounded,
+                    color: AppTheme.inkOnAccent,
+                    size: 28,
                   ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Room expired',
+                  style: AppTheme.displayStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'No opponent joined within 3 minutes.',
+                  style: AppTheme.bodyStyle(
+                    fontSize: 14,
+                    color: AppTheme.textMuted,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 22),
+                DotBoxPrimaryButton(
+                  label: 'Back to Home',
+                  onPressed: () {
+                    _supabase.leaveCurrentRoom();
+                    Navigator.of(context).pop();
+                  },
+                  height: 52,
+                  fontSize: 18,
                 ),
               ] else if (_onlineMatchState == OnlineMatchState.roomFull) ...[
-                // Room Full
                 Container(
-                  width: 58,
-                  height: 58,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFFBEB),
+                  width: 56,
+                  height: 56,
+                  decoration: const BoxDecoration(
+                    color: AppTheme.aiCoral,
                     shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFFCD34D)),
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.group_off_rounded,
-                    color: Color(0xFFD97706),
-                    size: 30,
+                    color: AppTheme.inkOnAccent,
+                    size: 28,
                   ),
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Room is Full',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.textPrimary,
+                  'Room is full',
+                  style: AppTheme.displayStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Room "${widget.roomCode}" already has 2 players engaged in a match.',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    color: AppTheme.textSecondary,
+                  'Room "$code" already has 2 players in a match.',
+                  style: AppTheme.bodyStyle(
+                    fontSize: 14,
+                    color: AppTheme.textMuted,
                   ),
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 20),
-                ElevatedButton(
+                const SizedBox(height: 22),
+                DotBoxPrimaryButton(
+                  label: 'Back to Home',
                   onPressed: () {
                     _supabase.leaveCurrentRoom();
                     Navigator.of(context).pop();
                   },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.textPrimary,
-                    foregroundColor: AppTheme.onPrimary,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                  ),
-                  child: Text(
-                    'Back to Home',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.onPrimary,
-                    ),
-                  ),
+                  height: 52,
+                  fontSize: 18,
                 ),
               ],
             ],
@@ -1934,7 +2144,6 @@ class _GameScreenState extends State<GameScreen> {
   }
 }
 
-
 class _BoardPainter extends CustomPainter {
   final int gridSize;
   final Map<String, int> claimedLines;
@@ -1942,6 +2151,9 @@ class _BoardPainter extends CustomPainter {
   final LineKey? previewLine;
   final LineKey? hintLine;
   final String? lastPlayedLineKey;
+  final double lineAnimProgress;
+  final Set<String> recentlyCapturedBoxKeys;
+  final double boxAnimProgress;
   final int activePlayer;
   final String p1Initial;
   final String p2Initial;
@@ -1953,6 +2165,9 @@ class _BoardPainter extends CustomPainter {
     required this.previewLine,
     required this.hintLine,
     required this.lastPlayedLineKey,
+    required this.lineAnimProgress,
+    required this.recentlyCapturedBoxKeys,
+    required this.boxAnimProgress,
     required this.activePlayer,
     required this.p1Initial,
     required this.p2Initial,
@@ -1968,33 +2183,52 @@ class _BoardPainter extends CustomPainter {
       return Offset(padding + c * step, padding + r * step);
     }
 
-    // 1. Draw Captured Boxes Fill & Resolved Initials
+    final lineStrokeWidth = gridSize == 3 ? 9.0 : (gridSize == 4 ? 7.5 : 6.5);
+    final dotRadius = gridSize == 3 ? 7.0 : (gridSize == 4 ? 6.0 : 5.0);
+
+    // 1. Draw Captured Boxes (inset rounded square in owner's color + initial)
     for (int r = 0; r < gridSize; r++) {
       for (int c = 0; c < gridSize; c++) {
         final boxKey = '${r}_$c';
         if (capturedBoxes.containsKey(boxKey)) {
           final player = capturedBoxes[boxKey]!;
           final isP1 = player == 1;
-          final fillPaint = Paint()
-            ..color = isP1 ? AppTheme.p1Fill : AppTheme.p2Fill
-            ..style = PaintingStyle.fill;
+          final isRecent = recentlyCapturedBoxKeys.contains(boxKey);
+          final scale = isRecent
+              ? (0.8 + 0.2 * Curves.easeOutBack.transform(boxAnimProgress))
+              : 1.0;
 
           final topLeft = getDotPos(r, c);
-          final boxRect = Rect.fromLTWH(topLeft.dx, topLeft.dy, step, step);
+          final inset = step * 0.13;
+          final center =
+              Offset(topLeft.dx + step / 2, topLeft.dy + step / 2);
+          final boxSize = (step - inset * 2) * scale;
+          final boxRect = Rect.fromCenter(
+            center: center,
+            width: boxSize,
+            height: boxSize,
+          );
+
+          final fillPaint = Paint()
+            ..color = isP1 ? AppTheme.playerBlue : AppTheme.aiCoral
+            ..style = PaintingStyle.fill;
+
           canvas.drawRRect(
-            RRect.fromRectAndRadius(boxRect, const Radius.circular(8)),
+            RRect.fromRectAndRadius(
+                boxRect, Radius.circular((boxSize * 0.2).clamp(6.0, 14.0))),
             fillPaint,
           );
 
-          // Draw Initial
+          // Owner initial in Fredoka 30/700 (scaled for larger boards)
           final initial = isP1 ? p1Initial : p2Initial;
+          final fontSize = (step * 0.40 * scale).clamp(13.0, 30.0);
           final textPainter = TextPainter(
             text: TextSpan(
               text: initial,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: (step * 0.42).clamp(14.0, 32.0),
-                fontWeight: FontWeight.w800,
-                color: isP1 ? AppTheme.p1Primary : AppTheme.p2Primary,
+              style: AppTheme.displayStyle(
+                fontSize: fontSize,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.inkOnAccent,
               ),
             ),
             textDirection: TextDirection.ltr,
@@ -2007,16 +2241,38 @@ class _BoardPainter extends CustomPainter {
               boxRect.center.dy - textPainter.height / 2,
             ),
           );
+
+          // Subtle "+1" float on newly captured box
+          if (isRecent && boxAnimProgress < 1.0) {
+            final plusAlpha = (1.0 - boxAnimProgress).clamp(0.0, 1.0);
+            final plusPainter = TextPainter(
+              text: TextSpan(
+                text: '+1',
+                style: AppTheme.displayStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.primaryYellow.withValues(alpha: plusAlpha),
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+            )..layout();
+            plusPainter.paint(
+              canvas,
+              Offset(
+                center.dx - plusPainter.width / 2,
+                boxRect.top - 14 * boxAnimProgress - 6,
+              ),
+            );
+          }
         }
       }
     }
 
-    // 2. Draw Unclaimed Edges as Dotted Lines (#CBD5E1, dotRadius: 1.8, spacing: 7.0)
-    final dotPaint = Paint()
-      ..color = AppTheme.unclaimedLine
+    // 2. Draw Unclaimed Edges as round dotted lines in gridDots color
+    final undrawnDotPaint = Paint()
+      ..color = AppTheme.gridDots
       ..style = PaintingStyle.fill;
 
-    // Unclaimed Horizontal
     for (int r = 0; r <= gridSize; r++) {
       for (int c = 0; c < gridSize; c++) {
         final key = 'h_${r}_$c';
@@ -2025,15 +2281,14 @@ class _BoardPainter extends CustomPainter {
             canvas,
             getDotPos(r, c),
             getDotPos(r, c + 1),
-            dotPaint,
-            dotRadius: 1.8,
-            spacing: 7.0,
+            undrawnDotPaint,
+            dotRadius: 2.0,
+            spacing: (step / 6).clamp(6.0, 11.0),
           );
         }
       }
     }
 
-    // Unclaimed Vertical
     for (int r = 0; r < gridSize; r++) {
       for (int c = 0; c <= gridSize; c++) {
         final key = 'v_${r}_$c';
@@ -2042,43 +2297,46 @@ class _BoardPainter extends CustomPainter {
             canvas,
             getDotPos(r, c),
             getDotPos(r + 1, c),
-            dotPaint,
-            dotRadius: 1.8,
-            spacing: 7.0,
+            undrawnDotPaint,
+            dotRadius: 2.0,
+            spacing: (step / 6).clamp(6.0, 11.0),
           );
         }
       }
     }
 
-    // 3. Draw Hint Edge if active (glowing gold pulse)
+    // 3. Draw Hint Edge if active (dotted light-blue suggested edge)
     if (hintLine != null && !claimedLines.containsKey(hintLine!.key)) {
       final hintPaint = Paint()
-        ..color = AppTheme.goldAccent.withValues(alpha: 0.85)
-        ..strokeWidth = 5.0
-        ..strokeCap = StrokeCap.round;
+        ..color = AppTheme.playerBlueText
+        ..style = PaintingStyle.fill;
 
-      final p1 = hintLine!.isHorizontal
-          ? getDotPos(hintLine!.row, hintLine!.col)
-          : getDotPos(hintLine!.row, hintLine!.col);
+      final p1 = getDotPos(hintLine!.row, hintLine!.col);
       final p2 = hintLine!.isHorizontal
           ? getDotPos(hintLine!.row, hintLine!.col + 1)
           : getDotPos(hintLine!.row + 1, hintLine!.col);
 
-      canvas.drawLine(p1, p2, hintPaint);
+      _drawDottedEdge(
+        canvas,
+        p1,
+        p2,
+        hintPaint,
+        dotRadius: 3.2,
+        spacing: 10.0,
+      );
     }
 
-    // 4. Draw Touch Preview Line (translucent in active player's color)
+    // 4. Draw Touch Preview Line
     if (previewLine != null && !claimedLines.containsKey(previewLine!.key)) {
       final previewColor =
-          (activePlayer == 1 ? AppTheme.p1Primary : AppTheme.p2Primary).withValues(alpha: 0.5);
+          (activePlayer == 1 ? AppTheme.playerBlue : AppTheme.aiCoral)
+              .withValues(alpha: 0.45);
       final previewPaint = Paint()
         ..color = previewColor
-        ..strokeWidth = 5.0
+        ..strokeWidth = lineStrokeWidth
         ..strokeCap = StrokeCap.round;
 
-      final p1 = previewLine!.isHorizontal
-          ? getDotPos(previewLine!.row, previewLine!.col)
-          : getDotPos(previewLine!.row, previewLine!.col);
+      final p1 = getDotPos(previewLine!.row, previewLine!.col);
       final p2 = previewLine!.isHorizontal
           ? getDotPos(previewLine!.row, previewLine!.col + 1)
           : getDotPos(previewLine!.row + 1, previewLine!.col);
@@ -2086,41 +2344,31 @@ class _BoardPainter extends CustomPainter {
       canvas.drawLine(p1, p2, previewPaint);
     }
 
-    // 5. Draw Claimed Edges (solid rounded lines strokeWidth: 5.5, StrokeCap.round)
+    // 5. Draw Claimed Edges (9px round-cap lines)
     claimedLines.forEach((key, player) {
       final parsed = LineKey.parse(key);
-      final isLastPlayed = key == lastPlayedLineKey;
-      final playerColor = player == 1 ? AppTheme.p1Primary : AppTheme.p2Primary;
+      final playerColor = player == 1 ? AppTheme.playerBlue : AppTheme.aiCoral;
 
-      final p1 = parsed.isHorizontal
-          ? getDotPos(parsed.row, parsed.col)
-          : getDotPos(parsed.row, parsed.col);
+      final p1 = getDotPos(parsed.row, parsed.col);
       final p2 = parsed.isHorizontal
           ? getDotPos(parsed.row, parsed.col + 1)
           : getDotPos(parsed.row + 1, parsed.col);
 
-      // Outer highlight on the most recently played edge
-      if (isLastPlayed) {
-        final highlightPaint = Paint()
-          ..color = (player == 1 ? AppTheme.p1Accent : AppTheme.p2Accent).withValues(alpha: 0.4)
-          ..strokeWidth = 10.0
-          ..strokeCap = StrokeCap.round;
-        canvas.drawLine(p1, p2, highlightPaint);
-      }
+      final isLast = key == lastPlayedLineKey;
+      final t = isLast ? lineAnimProgress : 1.0;
+      final end = Offset.lerp(p1, p2, t) ?? p2;
 
       final linePaint = Paint()
         ..color = playerColor
-        ..strokeWidth = 5.5
+        ..strokeWidth = lineStrokeWidth
         ..strokeCap = StrokeCap.round;
 
-      canvas.drawLine(p1, p2, linePaint);
+      canvas.drawLine(p1, end, linePaint);
     });
 
-    // 6. Draw Grid Dots ((N+1) x (N+1) solid dots)
-    final dotColor = AppTheme.gridDot;
-    final dotRadius = (size.width * 0.018).clamp(3.5, 6.0);
+    // 6. Draw Grid Dots (r=7 in text color)
     final dotPointPaint = Paint()
-      ..color = dotColor
+      ..color = AppTheme.textPrimary
       ..style = PaintingStyle.fill;
 
     for (int r = 0; r <= gridSize; r++) {
@@ -2143,7 +2391,7 @@ class _BoardPainter extends CustomPainter {
     final distance = math.sqrt(dx * dx + dy * dy);
 
     double current = spacing;
-    while (current < distance - spacing / 2) {
+    while (current < distance - spacing * 0.45) {
       final t = current / distance;
       final pos = Offset(p1.dx + dx * t, p1.dy + dy * t);
       canvas.drawCircle(pos, dotRadius, paint);
@@ -2152,7 +2400,5 @@ class _BoardPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _BoardPainter oldDelegate) {
-    return true;
-  }
+  bool shouldRepaint(covariant _BoardPainter oldDelegate) => true;
 }

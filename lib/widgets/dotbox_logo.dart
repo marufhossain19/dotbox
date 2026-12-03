@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../constants/app_theme.dart';
 
 class DotBoxLogo extends StatelessWidget {
@@ -33,14 +32,18 @@ class DotBoxLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final effectiveDotColor = dotColor ??
-        (appIconStyle ? Colors.white : AppTheme.textPrimary);
-    final effectiveSolidColor = solidBoxColor ??
-        (appIconStyle ? Colors.white : AppTheme.textPrimary);
-    final effectiveDashedColor = dashedColor ??
-        (appIconStyle ? const Color(0xFFA1A1AA) : (AppTheme.isDark ? const Color(0xFFA1A1AA) : const Color(0xFF94A3B8)));
-    final effectiveBgColor = backgroundColor ??
-        (appIconStyle ? Colors.black : Colors.transparent);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final textColor = isDark ? const Color(0xFFFAFAFA) : const Color(0xFF111111);
+    final mutedColor = isDark ? const Color(0xFFA1A1A6) : const Color(0xFF5F6368);
+
+    final effectiveDotColor =
+        dotColor ?? (appIconStyle ? Colors.white : textColor);
+    final effectiveSolidColor =
+        solidBoxColor ?? (appIconStyle ? Colors.white : textColor);
+    final effectiveDashedColor =
+        dashedColor ?? (appIconStyle ? const Color(0xFFA1A1A6) : mutedColor);
+    final effectiveBgColor =
+        backgroundColor ?? (appIconStyle ? Colors.black : Colors.transparent);
 
     Widget logoWidget = SizedBox(
       width: size,
@@ -84,11 +87,11 @@ class DotBoxLogo extends StatelessWidget {
             offset: Offset(0, (1.0 - wordmarkProgress) * 12.0),
             child: Text(
               'DotBox',
-              style: GoogleFonts.plusJakartaSans(
+              style: AppTheme.displayStyle(
                 fontSize: titleFontSize,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.textPrimary,
-                letterSpacing: -0.75,
+                fontWeight: FontWeight.w700,
+                color: textColor,
+                letterSpacing: -0.5,
               ),
             ),
           ),
@@ -127,9 +130,9 @@ class _DotBoxLogoPainter extends CustomPainter {
       return Offset(padding + c * step, padding + r * step);
     }
 
-    final dotRadius = (size.width * 0.05).clamp(2.0, 7.5);
-    final solidLineWidth = (size.width * 0.065).clamp(2.5, 9.0);
-    final dashedLineWidth = (size.width * 0.035).clamp(1.5, 4.5);
+    final dotRadius = (size.width * 0.062).clamp(2.2, 7.5);
+    final solidLineWidth = (size.width * 0.082).clamp(2.6, 9.0);
+    final dashedLineWidth = (size.width * 0.042).clamp(1.6, 4.5);
 
     final dotPaint = Paint()
       ..color = dotColor

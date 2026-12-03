@@ -1,18 +1,34 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../constants/app_theme.dart';
+import '../models/game_models.dart';
 import '../services/settings_service.dart';
+import 'dotbox_logo.dart';
+import 'ds_components.dart';
 
 class SettingsSheet extends StatefulWidget {
   const SettingsSheet({super.key});
 
   static Future<void> show(BuildContext context) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => const SettingsSheet(),
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return Navigator.of(context).push(
+      PageRouteBuilder(
+        pageBuilder: (context, anim, secAnim) => const SettingsSheet(),
+        transitionDuration:
+            reduceMotion ? Duration.zero : const Duration(milliseconds: 180),
+        transitionsBuilder: (context, anim, secAnim, child) {
+          return FadeTransition(
+            opacity: anim,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0.03, 0),
+                end: Offset.zero,
+              ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOut)),
+              child: child,
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -28,9 +44,6 @@ class _SettingsSheetState extends State<SettingsSheet> {
   late TextEditingController _p1InitialCtrl;
   late TextEditingController _p2InitialCtrl;
 
-  late int _selectedTimer;
-  bool _isMuted = false;
-
   @override
   void initState() {
     super.initState();
@@ -38,13 +51,11 @@ class _SettingsSheetState extends State<SettingsSheet> {
     _p2NameCtrl = TextEditingController(text: _settings.p2Name);
     _p1InitialCtrl = TextEditingController(text: _settings.p1Initial);
     _p2InitialCtrl = TextEditingController(text: _settings.p2Initial);
-
-    _selectedTimer = _settings.turnTimerSeconds;
-    _isMuted = _settings.isSoundMuted;
   }
 
   @override
   void dispose() {
+    _saveProfiles();
     _p1NameCtrl.dispose();
     _p2NameCtrl.dispose();
     _p1InitialCtrl.dispose();
@@ -52,306 +63,484 @@ class _SettingsSheetState extends State<SettingsSheet> {
     super.dispose();
   }
 
-  void _saveSettings() {
+  void _saveProfiles() {
     _settings.setPlayer1Profile(_p1NameCtrl.text, _p1InitialCtrl.text);
     _settings.setPlayer2Profile(_p2NameCtrl.text, _p2InitialCtrl.text);
-    _settings.setTurnTimerSeconds(_selectedTimer);
+  }
+
+  void _showAboutDialog() {
+    showDialog(
+      context: context,
+      barrierColor: AppTheme.overlay,
+      builder: (ctx) => DotBoxDialog(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const DotBoxLogo(size: 72, showWordmark: true),
+            const SizedBox(height: 12),
+            Text(
+              'Version 1.0.5',
+              style: AppTheme.bodyStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: AppTheme.textMuted,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Classic Dots & Boxes strategy game for solo, local, and online play.',
+              style: AppTheme.bodyStyle(
+                fontSize: 13,
+                color: AppTheme.textMuted,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            DotBoxPrimaryButton(
+              label: 'Close',
+              onPressed: () => Navigator.of(ctx).pop(),
+              height: 48,
+              fontSize: 18,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final currentP1Init = _p1InitialCtrl.text.trim().toUpperCase();
     final currentP2Init = _p2InitialCtrl.text.trim().toUpperCase();
     final isCollision = currentP1Init.isNotEmpty &&
         currentP2Init.isNotEmpty &&
         currentP1Init == currentP2Init;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomInset),
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.85,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Drag handle
-          Center(
-            child: Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: AppTheme.border,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Settings & Preferences',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.textPrimary,
-                ),
-              ),
-              IconButton(
-                icon: Icon(Icons.close, size: 20, color: AppTheme.textSecondary),
-                onPressed: () {
-                  _saveSettings();
-                  Navigator.of(context).pop();
-                },
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          Expanded(
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Initial Collision Warning Banner
-                  if (isCollision)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 16),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFEF3C7), // Amber 100
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFFCD34D), width: 1),
+    return AnimatedBuilder(
+      animation: _settings,
+      builder: (context, _) {
+        return Scaffold(
+          backgroundColor: AppTheme.background,
+          body: SafeArea(
+            child: Column(
+              children: [
+                // Header: Back + title "Settings"
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTheme.screenPaddingH,
+                    AppTheme.screenPaddingTop - 4,
+                    AppTheme.screenPaddingH,
+                    12,
+                  ),
+                  child: Row(
+                    children: [
+                      DotBoxIconButton(
+                        icon: Icons.chevron_left_rounded,
+                        semanticLabel: 'Back',
+                        onPressed: () {
+                          _saveProfiles();
+                          Navigator.of(context).pop();
+                        },
                       ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.warning_amber_rounded,
-                              color: Color(0xFFD97706), size: 20),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              "Both players selected '$currentP1Init'. Boxes will display P1 & P2 during matches.",
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: const Color(0xFF92400E),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Settings',
+                        style: AppTheme.displayStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppTheme.screenPaddingH,
+                      4,
+                      AppTheme.screenPaddingH,
+                      AppTheme.screenPaddingBottom,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // APPEARANCE
+                        Text('APPEARANCE', style: AppTheme.sectionLabelStyle()),
+                        const SizedBox(height: 10),
+                        _surfaceCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _rowHeader(
+                                'Theme',
+                                'Choose dark, light, or match your device',
+                              ),
+                              const SizedBox(height: 12),
+                              DotBoxSegmentedControl<ThemeMode>(
+                                items: const [
+                                  (value: ThemeMode.system, label: 'System'),
+                                  (value: ThemeMode.dark, label: 'Dark'),
+                                  (value: ThemeMode.light, label: 'Light'),
+                                ],
+                                selected: _settings.themeMode,
+                                onChanged: (mode) {
+                                  _settings.setThemeMode(mode);
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+
+                        // SOUND & HAPTICS
+                        Text('SOUND & HAPTICS',
+                            style: AppTheme.sectionLabelStyle()),
+                        const SizedBox(height: 10),
+                        _surfaceCard(
+                          child: Column(
+                            children: [
+                              _toggleRow(
+                                title: 'Sound effects',
+                                subtitle: 'Acoustic taps, captures, and fanfare',
+                                value: !_settings.isSoundMuted,
+                                onChanged: (_) => _settings.toggleSound(),
+                              ),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                                child: Divider(height: 1, color: AppTheme.border),
+                              ),
+                              _toggleRow(
+                                title: 'Haptics',
+                                subtitle: 'Tactile feedback on lines and boxes',
+                                value: _settings.hapticsEnabled,
+                                onChanged: (val) =>
+                                    _settings.setHapticsEnabled(val),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+
+                        // GAMEPLAY DEFAULTS
+                        Text('GAMEPLAY DEFAULTS',
+                            style: AppTheme.sectionLabelStyle()),
+                        const SizedBox(height: 10),
+                        _surfaceCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _rowHeader(
+                                'Default AI difficulty',
+                                'Pre-selected level on the home screen',
+                              ),
+                              const SizedBox(height: 10),
+                              DotBoxSegmentedControl<AiDifficulty>(
+                                items: const [
+                                  (value: AiDifficulty.casual, label: 'Casual'),
+                                  (
+                                    value: AiDifficulty.tactical,
+                                    label: 'Tactical'
+                                  ),
+                                  (value: AiDifficulty.master, label: 'Master'),
+                                ],
+                                selected: _settings.defaultDifficulty,
+                                onChanged: (diff) =>
+                                    _settings.setDefaultDifficulty(diff),
+                              ),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 14),
+                                child: Divider(height: 1, color: AppTheme.border),
+                              ),
+                              _rowHeader(
+                                'Default board size',
+                                'Pre-selected grid size for new matches',
+                              ),
+                              const SizedBox(height: 10),
+                              DotBoxSegmentedControl<int>(
+                                items: const [
+                                  (value: 3, label: '3×3'),
+                                  (value: 4, label: '4×4'),
+                                  (value: 5, label: '5×5'),
+                                ],
+                                selected: _settings.defaultBoardSize,
+                                onChanged: (size) =>
+                                    _settings.setDefaultBoardSize(size),
+                              ),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 14),
+                                child: Divider(height: 1, color: AppTheme.border),
+                              ),
+                              _rowHeader(
+                                'Turn timer',
+                                'Auto-play a move when time expires',
+                              ),
+                              const SizedBox(height: 10),
+                              DotBoxSegmentedControl<int>(
+                                items: const [
+                                  (value: 0, label: 'Off'),
+                                  (value: 15, label: '15s'),
+                                  (value: 30, label: '30s'),
+                                ],
+                                selected: _settings.turnTimerSeconds,
+                                onChanged: (sec) =>
+                                    _settings.setTurnTimerSeconds(sec),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+
+                        // PLAYER PROFILE
+                        Text('PLAYERS', style: AppTheme.sectionLabelStyle()),
+                        const SizedBox(height: 10),
+                        _surfaceCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (isCollision) ...[
+                                Container(
+                                  margin: const EdgeInsets.only(bottom: 14),
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.surface2,
+                                    borderRadius: BorderRadius.circular(
+                                        AppTheme.radiusInput),
+                                    border: Border.all(
+                                      color: AppTheme.primaryYellow,
+                                      width: AppTheme.borderWidth,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: const BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: AppTheme.primaryYellow,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          "Both players use '$currentP1Init'. Boxes will show P1 & P2.",
+                                          style: AppTheme.bodyStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              _rowHeader(
+                                'Player name',
+                                'Shown on the scoreboard and claimed boxes',
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    flex: 3,
+                                    child: _buildTextField(
+                                      controller: _p1NameCtrl,
+                                      label: 'Your name',
+                                      maxLength: 14,
+                                      onChanged: (_) => _saveProfiles(),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    flex: 1,
+                                    child: _buildTextField(
+                                      controller: _p1InitialCtrl,
+                                      label: 'Initial',
+                                      maxLength: 1,
+                                      isInitial: true,
+                                      onChanged: (_) {
+                                        _saveProfiles();
+                                        setState(() {});
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 14),
+                                child: Divider(height: 1, color: AppTheme.border),
+                              ),
+                              _rowHeader(
+                                'Player 2 (Pass & Play)',
+                                'Local opponent name and box initial',
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    flex: 3,
+                                    child: _buildTextField(
+                                      controller: _p2NameCtrl,
+                                      label: 'Player 2 name',
+                                      maxLength: 14,
+                                      onChanged: (_) => _saveProfiles(),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    flex: 1,
+                                    child: _buildTextField(
+                                      controller: _p2InitialCtrl,
+                                      label: 'Initial',
+                                      maxLength: 1,
+                                      isInitial: true,
+                                      onChanged: (_) {
+                                        _saveProfiles();
+                                        setState(() {});
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+
+                        // ABOUT
+                        Text('ABOUT', style: AppTheme.sectionLabelStyle()),
+                        const SizedBox(height: 10),
+                        Material(
+                          color: AppTheme.surface,
+                          borderRadius:
+                              BorderRadius.circular(AppTheme.radiusCard),
+                          child: InkWell(
+                            onTap: _showAboutDialog,
+                            borderRadius:
+                                BorderRadius.circular(AppTheme.radiusCard),
+                            child: Container(
+                              constraints: const BoxConstraints(minHeight: 60),
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                borderRadius:
+                                    BorderRadius.circular(AppTheme.radiusCard),
+                                border: Border.all(
+                                  color: AppTheme.border,
+                                  width: AppTheme.borderWidth,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  const DotBoxLogo(
+                                    size: 28,
+                                    showWordmark: false,
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'About DotBox',
+                                          style: AppTheme.bodyStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Version 1.0.5',
+                                          style: AppTheme.bodyStyle(
+                                            fontSize: 13,
+                                            color: AppTheme.textMuted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    color: AppTheme.textMuted,
+                                  ),
+                                ],
                               ),
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-
-                  // Player 1 Profile
-                  _buildSectionHeader('Player 1 (Sky Blue)'),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: _buildTextField(
-                          controller: _p1NameCtrl,
-                          label: 'P1 Name',
-                          maxLength: 14,
-                          onChanged: (_) => setState(() {}),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 1,
-                        child: _buildTextField(
-                          controller: _p1InitialCtrl,
-                          label: 'Initial',
-                          maxLength: 1,
-                          isInitial: true,
-                          onChanged: (_) => setState(() {}),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-
-                  // Player 2 Profile
-                  _buildSectionHeader('Player 2 / AI (Bright Red)'),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: _buildTextField(
-                          controller: _p2NameCtrl,
-                          label: 'P2 Name',
-                          maxLength: 14,
-                          onChanged: (_) => setState(() {}),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 1,
-                        child: _buildTextField(
-                          controller: _p2InitialCtrl,
-                          label: 'Initial',
-                          maxLength: 1,
-                          isInitial: true,
-                          onChanged: (_) => setState(() {}),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Turn Timer Duration
-                  _buildSectionHeader('Turn Timer Duration'),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      _buildTimerPill(0, 'Off'),
-                      const SizedBox(width: 10),
-                      _buildTimerPill(15, '15s'),
-                      const SizedBox(width: 10),
-                      _buildTimerPill(30, '30s'),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Dark Mode Setting
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: AppTheme.background,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: AppTheme.border, width: 1),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              _settings.isDarkMode ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
-                              color: AppTheme.textPrimary,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              'Pure Black Dark Mode',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.textPrimary,
-                              ),
-                            ),
-                          ],
-                        ),
-                        Switch(
-                          value: _settings.isDarkMode,
-                          activeThumbColor: AppTheme.textPrimary,
-                          activeTrackColor: AppTheme.border,
-                          onChanged: (val) async {
-                            await _settings.setDarkMode(val);
-                            setState(() {});
-                          },
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 12),
-
-                  // Sound Setting
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: AppTheme.background,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: AppTheme.border, width: 1),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              _isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                              color: AppTheme.textPrimary,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              'Sound Effects & Haptics',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.textPrimary,
-                              ),
-                            ),
-                          ],
-                        ),
-                        Switch(
-                          value: !_isMuted,
-                          activeThumbColor: AppTheme.textPrimary,
-                          activeTrackColor: AppTheme.border,
-                          onChanged: (val) async {
-                            await _settings.toggleSound();
-                            setState(() {
-                              _isMuted = _settings.isSoundMuted;
-                            });
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 16),
-          // Save and close CTA
-          SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: ElevatedButton(
-              onPressed: () {
-                _saveSettings();
-                Navigator.of(context).pop();
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.textPrimary,
-                foregroundColor: AppTheme.onPrimary,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-              child: Text(
-                'Save Preferences',
-                style: GoogleFonts.plusJakartaSans(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 15,
-                  color: AppTheme.onPrimary,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
-  Widget _buildSectionHeader(String title) {
-    return Text(
-      title,
-      style: GoogleFonts.plusJakartaSans(
-        fontSize: 13,
-        fontWeight: FontWeight.w700,
-        color: AppTheme.textSecondary,
+  Widget _surfaceCard({required Widget child}) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+        border: Border.all(
+          color: AppTheme.border,
+          width: AppTheme.borderWidth,
+        ),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _rowHeader(String title, String subtitle) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: AppTheme.bodyStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          subtitle,
+          style: AppTheme.bodyStyle(
+            fontSize: 13,
+            color: AppTheme.textMuted,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _toggleRow({
+    required String title,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Row(
+        children: [
+          Expanded(child: _rowHeader(title, subtitle)),
+          const SizedBox(width: 12),
+          DotBoxSwitch(
+            value: value,
+            onChanged: onChanged,
+            semanticLabel: title,
+          ),
+        ],
       ),
     );
   }
@@ -359,7 +548,6 @@ class _SettingsSheetState extends State<SettingsSheet> {
   Widget _buildTextField({
     required TextEditingController controller,
     required String label,
-    String? hint,
     int? maxLength,
     bool isInitial = false,
     ValueChanged<String>? onChanged,
@@ -376,64 +564,15 @@ class _SettingsSheetState extends State<SettingsSheet> {
             ]
           : null,
       onChanged: onChanged,
-      style: GoogleFonts.plusJakartaSans(
-        fontSize: 14,
-        fontWeight: FontWeight.w600,
-        color: AppTheme.textPrimary,
+      style: AppTheme.bodyStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.w500,
       ),
       decoration: InputDecoration(
         labelText: label,
-        hintText: hint,
         counterText: '',
         filled: true,
-        fillColor: AppTheme.background,
-        labelStyle: GoogleFonts.plusJakartaSans(
-          fontSize: 12,
-          color: AppTheme.textSecondary,
-        ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: AppTheme.border, width: 1),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: AppTheme.textPrimary, width: 1.5),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTimerPill(int duration, String label) {
-    final isSelected = _selectedTimer == duration;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          setState(() {
-            _selectedTimer = duration;
-          });
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          height: 42,
-          decoration: BoxDecoration(
-            color: isSelected ? AppTheme.textPrimary : AppTheme.background,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isSelected ? AppTheme.textPrimary : AppTheme.border,
-              width: 1,
-            ),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: isSelected ? AppTheme.onPrimary : AppTheme.textSecondary,
-            ),
-          ),
-        ),
+        fillColor: AppTheme.surface2,
       ),
     );
   }

@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../constants/app_theme.dart';
+import 'ds_components.dart';
 
 class PostMatchDialog extends StatelessWidget {
   final String p1Name;
   final String p2Name;
+  final String p1Initial;
+  final String p2Initial;
+  final bool isAiMatch;
   final int p1Score;
   final int p2Score;
   final int totalMoves;
@@ -15,6 +18,9 @@ class PostMatchDialog extends StatelessWidget {
     super.key,
     required this.p1Name,
     required this.p2Name,
+    this.p1Initial = 'A',
+    this.p2Initial = 'B',
+    this.isAiMatch = false,
     required this.p1Score,
     required this.p2Score,
     this.totalMoves = 0,
@@ -26,202 +32,166 @@ class PostMatchDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool isTie = p1Score == p2Score;
     final bool p1Won = p1Score > p2Score;
-    final winnerName = p1Won ? p1Name : p2Name;
 
-    return Dialog(
-      backgroundColor: AppTheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
-        side: BorderSide(color: AppTheme.border, width: 1),
-      ),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-      child: Padding(
-        padding: const EdgeInsets.all(24.0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Header icon badge
+    final String headline;
+    if (isTie) {
+      headline = 'Draw';
+    } else if (isAiMatch) {
+      headline = p1Won ? 'You win!' : 'AI wins';
+    } else {
+      headline = p1Won ? '$p1Name wins!' : '$p2Name wins!';
+    }
+
+    return DotBoxDialog(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Winner avatar or Draw badge
+          if (isTie)
             Container(
               width: 56,
               height: 56,
-              decoration: BoxDecoration(
-                color: isTie
-                    ? AppTheme.background
-                    : (p1Won ? AppTheme.p1Fill : AppTheme.p2Fill),
+              decoration: const BoxDecoration(
+                color: AppTheme.primaryYellow,
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: isTie
-                      ? AppTheme.border
-                      : (p1Won ? AppTheme.p1Accent : AppTheme.p2Accent),
-                  width: 2,
-                ),
               ),
-              child: Center(
-                child: Text(
-                  isTie ? '🤝' : '🏆',
-                  style: const TextStyle(fontSize: 28),
-                ),
+              child: const Icon(
+                Icons.balance_rounded,
+                size: 28,
+                color: AppTheme.inkOnYellow,
               ),
+            )
+          else
+            DotBoxAvatar(
+              initial: p1Won ? p1Initial : p2Initial,
+              isAi: !p1Won && isAiMatch,
+              isPlayer1: p1Won,
+              size: 56,
             ),
-            const SizedBox(height: 16),
+          const SizedBox(height: 16),
 
-            // Headline
-            Text(
-              isTie ? 'Match Drawn!' : '$winnerName Won!',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.textPrimary,
-              ),
-              textAlign: TextAlign.center,
+          // Result headline
+          Text(
+            headline,
+            style: AppTheme.displayStyle(
+              fontSize: 32,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.textPrimary,
             ),
-            const SizedBox(height: 6),
-            Text(
-              isTie
-                  ? 'Incredible performance! Both players scored equally.'
-                  : 'Victory claimed with superior territory control!',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 13,
-                color: AppTheme.textSecondary,
-              ),
-              textAlign: TextAlign.center,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            isTie
+                ? 'Both players claimed equal territory.'
+                : 'Final box count',
+            style: AppTheme.bodyStyle(
+              fontSize: 14,
+              color: AppTheme.textMuted,
             ),
-            const SizedBox(height: 20),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 20),
 
-            // Scoreboard comparison card
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              decoration: BoxDecoration(
-                color: AppTheme.background,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.border, width: 1),
+          // Final scores card
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            decoration: BoxDecoration(
+              color: AppTheme.surface2,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: AppTheme.border,
+                width: AppTheme.borderWidth,
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  // Player 1
-                  Column(
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
                     children: [
                       Text(
                         p1Name,
-                        style: GoogleFonts.plusJakartaSans(
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTheme.bodyStyle(
                           fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.p1Primary,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.playerBlueText,
                         ),
                       ),
                       const SizedBox(height: 4),
                       Text(
                         '$p1Score',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 32,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.p1Primary,
-                        ),
-                      ),
-                      Text(
-                        'boxes',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          color: AppTheme.textSecondary,
+                        style: AppTheme.displayStyle(
+                          fontSize: 36,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.playerBlueText,
+                          height: 1.0,
+                          tabularFigures: true,
                         ),
                       ),
                     ],
                   ),
-                  Container(
-                    width: 1,
-                    height: 44,
-                    color: AppTheme.border,
-                  ),
-                  // Player 2
-                  Column(
+                ),
+                Container(
+                  width: 2,
+                  height: 44,
+                  color: AppTheme.border,
+                ),
+                Expanded(
+                  child: Column(
                     children: [
                       Text(
                         p2Name,
-                        style: GoogleFonts.plusJakartaSans(
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTheme.bodyStyle(
                           fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.p2Primary,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.aiCoralText,
                         ),
                       ),
                       const SizedBox(height: 4),
                       Text(
                         '$p2Score',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 32,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.p2Primary,
-                        ),
-                      ),
-                      Text(
-                        'boxes',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          color: AppTheme.textSecondary,
+                        style: AppTheme.displayStyle(
+                          fontSize: 36,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.aiCoralText,
+                          height: 1.0,
+                          tabularFigures: true,
                         ),
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-            const SizedBox(height: 24),
+          ),
+          const SizedBox(height: 22),
 
-            // Actions
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  onPlayAgain();
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.textPrimary,
-                  foregroundColor: AppTheme.onPrimary,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: Text(
-                  'Play Again',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                    color: AppTheme.onPrimary,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              height: 44,
-              child: TextButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  onBackToHome();
-                },
-                style: TextButton.styleFrom(
-                  foregroundColor: AppTheme.textSecondary,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: Text(
-                  'Back to Home',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
+          // Rematch & Home buttons
+          DotBoxPrimaryButton(
+            label: 'Rematch',
+            onPressed: () {
+              Navigator.of(context).pop();
+              onPlayAgain();
+            },
+            height: 54,
+            fontSize: 18,
+          ),
+          const SizedBox(height: 10),
+          DotBoxSecondaryButton(
+            label: 'Home',
+            onPressed: () {
+              Navigator.of(context).pop();
+              onBackToHome();
+            },
+            height: 50,
+            fontSize: 18,
+          ),
+        ],
       ),
     );
   }
 }
-

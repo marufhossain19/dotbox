@@ -18,7 +18,8 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
+class _SplashScreenState extends State<SplashScreen>
+    with SingleTickerProviderStateMixin {
   late AnimationController _controller;
   late Animation<double> _dotAnim;
   late Animation<double> _dashAnim;
@@ -26,35 +27,33 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   late Animation<double> _wordmarkAnim;
   bool _tickSoundPlayed = false;
   bool _navigated = false;
+  bool _animCompleted = false;
+  bool _preloadCompleted = false;
+  double _preloadProgress = 0.0;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2200),
+      duration: const Duration(milliseconds: 2000),
     );
 
-    // Staggered curves
-    // 1. 0.00 – 0.35: 9 black dots spring-pop in sequentially
     _dotAnim = CurvedAnimation(
       parent: _controller,
       curve: const Interval(0.00, 0.35, curve: Curves.easeOut),
     );
 
-    // 2. 0.30 – 0.60: 8 dashed unclaimed grid segments fade in
     _dashAnim = CurvedAnimation(
       parent: _controller,
       curve: const Interval(0.30, 0.60, curve: Curves.easeIn),
     );
 
-    // 3. 0.55 – 0.85: 4 solid walls draw clockwise around square
     _solidBoxAnim = CurvedAnimation(
       parent: _controller,
       curve: const Interval(0.55, 0.85, curve: Curves.easeInOutCubic),
     );
 
-    // 4. 0.75 – 1.00: Wordmark fades & slides upward into place
     _wordmarkAnim = CurvedAnimation(
       parent: _controller,
       curve: const Interval(0.75, 1.00, curve: Curves.easeOutCubic),
@@ -69,13 +68,50 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
 
     _controller.addStatusListener((status) {
       if (status == AnimationStatus.completed) {
-        Future.delayed(const Duration(milliseconds: 200), () {
-          _navigateToNext();
-        });
+        _animCompleted = true;
+        _tryNavigate();
       }
     });
 
-    _controller.forward();
+    if (widget.isReplay || SoundService().isPreloaded) {
+      _preloadCompleted = true;
+      _preloadProgress = 1.0;
+    } else {
+      SoundService().preloadAll(
+        onProgress: (p) {
+          if (!mounted) return;
+          setState(() {
+            _preloadProgress = p;
+          });
+        },
+      ).then((_) {
+        if (!mounted) return;
+        setState(() {
+          _preloadCompleted = true;
+          _preloadProgress = 1.0;
+        });
+        _tryNavigate();
+      });
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final reduceMotion =
+          MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      if (reduceMotion) {
+        _controller.value = 1.0;
+        _animCompleted = true;
+        _tryNavigate();
+      } else {
+        _controller.forward();
+      }
+    });
+  }
+
+  void _tryNavigate() {
+    if (_navigated || !mounted) return;
+    if (!_animCompleted || !_preloadCompleted) return;
+    Future.delayed(const Duration(milliseconds: 180), _navigateToNext);
   }
 
   void _navigateToNext() {
@@ -95,7 +131,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
           transitionsBuilder: (context, anim, secAnim, child) {
             return FadeTransition(opacity: anim, child: child);
           },
-          transitionDuration: const Duration(milliseconds: 300),
+          transitionDuration: const Duration(milliseconds: 260),
         ),
       );
     }
@@ -108,32 +144,93 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   }
 
   void _skipOrDismiss() {
-    _navigateToNext();
+    if (_preloadCompleted || widget.isReplay) {
+      _navigateToNext();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final showLoader = !widget.isReplay && !SoundService().isPreloaded;
+    final percent = (_preloadProgress * 100).round().clamp(0, 100);
+
     return GestureDetector(
       onTap: _skipOrDismiss,
       child: Scaffold(
         backgroundColor: AppTheme.background,
-        body: Center(
-          child: AnimatedBuilder(
-            animation: _controller,
-            builder: (context, child) {
-              return DotBoxLogo(
-                size: 140,
-                showWordmark: true,
-                dotProgress: _dotAnim.value,
-                dashedProgress: _dashAnim.value,
-                solidBoxProgress: _solidBoxAnim.value,
-                wordmarkProgress: _wordmarkAnim.value,
-              );
-            },
+        body: SafeArea(
+          child: Stack(
+            children: [
+              Center(
+                child: AnimatedBuilder(
+                  animation: _controller,
+                  builder: (context, child) {
+                    return DotBoxLogo(
+                      size: 140,
+                      showWordmark: true,
+                      dotProgress: _dotAnim.value,
+                      dashedProgress: _dashAnim.value,
+                      solidBoxProgress: _solidBoxAnim.value,
+                      wordmarkProgress: _wordmarkAnim.value,
+                    );
+                  },
+                ),
+              ),
+              if (showLoader)
+                Positioned(
+                  left: 56,
+                  right: 56,
+                  bottom: 48,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          height: 22,
+                          decoration: BoxDecoration(
+                            color: AppTheme.surface2,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: AppTheme.border,
+                              width: 1.5,
+                            ),
+                          ),
+                          child: Stack(
+                            children: [
+                              FractionallySizedBox(
+                                widthFactor: _preloadProgress.clamp(0.08, 1.0),
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.primaryYellow,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                ),
+                              ),
+                              Center(
+                                child: Text(
+                                  '$percent%',
+                                  style: AppTheme.displayStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: percent >= 45
+                                        ? AppTheme.inkOnYellow
+                                        : AppTheme.textPrimary,
+                                    tabularFigures: true,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ),
         ),
       ),
     );
   }
 }
-

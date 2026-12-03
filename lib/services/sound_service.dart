@@ -1,16 +1,44 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'settings_service.dart';
+
+enum _SfxId {
+  primaryTap,
+  secondaryTap,
+  iconTick,
+  selectBlip,
+  switchSnap,
+  hintChime,
+  undoBlip,
+  coinToss,
+  errorBuzz,
+  timerTick,
+  emojiPop,
+  boxCapture,
+  matchWin,
+  matchTie,
+}
 
 class SoundService {
   static final SoundService _instance = SoundService._internal();
   factory SoundService() => _instance;
   SoundService._internal();
 
+  static const int _sfxCacheVersion = 1;
+
   bool _isMuted = false;
   bool get isMuted => _isMuted;
+
+  bool _isPreloaded = false;
+  bool get isPreloaded => _isPreloaded;
+
+  bool _hasCachedOnDevice = false;
+  bool get hasCachedOnDevice => _hasCachedOnDevice;
 
   final List<AudioPlayer> _tapPool = [
     AudioPlayer(),
@@ -18,51 +46,259 @@ class SoundService {
     AudioPlayer(),
   ];
   int _poolIndex = 0;
-  final AudioPlayer _player = AudioPlayer();
 
-  // Cache pre-synthesized WAV bytes for instant zero-latency playback
-  Uint8List? _lineTapWav;
-  Uint8List? _timerTickWav;
-  Uint8List? _emojiWav;
+  final Map<_SfxId, AudioPlayer> _sfxPlayers = {};
+  final Map<_SfxId, String> _sfxPaths = {};
+  String? _lineTapPath;
+
+  final AudioPlayer _comboPlayer = AudioPlayer();
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     _isMuted = prefs.getBool('sound_muted') ?? false;
+    _hasCachedOnDevice =
+        (prefs.getInt('sfx_cache_version') ?? 0) == _sfxCacheVersion;
+  }
 
-    for (final p in _tapPool) {
-      try {
-        await p.setReleaseMode(ReleaseMode.stop);
-      } catch (_) {}
+  /// Installs synthesized WAV SFX files to device storage (on first launch)
+  /// and pre-warms low-latency AudioPlayers so taps have zero startup delay.
+  Future<void> preloadAll({void Function(double progress)? onProgress}) async {
+    if (_isPreloaded) {
+      onProgress?.call(1.0);
+      return;
+    }
+
+    final dir = await _getSfxDirectory();
+    final prefs = await SharedPreferences.getInstance();
+    final needsWrite =
+        (prefs.getInt('sfx_cache_version') ?? 0) != _sfxCacheVersion;
+
+    final specs = <({String file, Uint8List Function() build, _SfxId? id, bool isLineTap})>[
+      (
+        file: 'line_tap.wav',
+        id: null,
+        isLineTap: true,
+        build: () => _generateSweepWav(
+              startFreq: 680,
+              endFreq: 860,
+              durationMs: 65,
+              exponentialDecay: true,
+            ),
+      ),
+      (
+        file: 'primary_tap.wav',
+        id: _SfxId.primaryTap,
+        isLineTap: false,
+        build: () => _generateSweepWav(
+              startFreq: 520,
+              endFreq: 780,
+              durationMs: 55,
+              exponentialDecay: true,
+            ),
+      ),
+      (
+        file: 'secondary_tap.wav',
+        id: _SfxId.secondaryTap,
+        isLineTap: false,
+        build: () => _generateSweepWav(
+              startFreq: 380,
+              endFreq: 300,
+              durationMs: 50,
+              exponentialDecay: true,
+            ),
+      ),
+      (
+        file: 'icon_tick.wav',
+        id: _SfxId.iconTick,
+        isLineTap: false,
+        build: () => _generateSweepWav(
+              startFreq: 900,
+              endFreq: 620,
+              durationMs: 32,
+              exponentialDecay: true,
+            ),
+      ),
+      (
+        file: 'select_blip.wav',
+        id: _SfxId.selectBlip,
+        isLineTap: false,
+        build: () => _generateSweepWav(
+              startFreq: 580,
+              endFreq: 720,
+              durationMs: 45,
+              exponentialDecay: true,
+            ),
+      ),
+      (
+        file: 'switch_snap.wav',
+        id: _SfxId.switchSnap,
+        isLineTap: false,
+        build: () => _generateSweepWav(
+              startFreq: 460,
+              endFreq: 640,
+              durationMs: 40,
+              exponentialDecay: true,
+            ),
+      ),
+      (
+        file: 'hint_chime.wav',
+        id: _SfxId.hintChime,
+        isLineTap: false,
+        build: () => _generateIntervalWav(
+              freq1: 659.25,
+              freq2: 880.0,
+              durationMs: 110,
+            ),
+      ),
+      (
+        file: 'undo_blip.wav',
+        id: _SfxId.undoBlip,
+        isLineTap: false,
+        build: () => _generateSweepWav(
+              startFreq: 640,
+              endFreq: 360,
+              durationMs: 75,
+              exponentialDecay: true,
+            ),
+      ),
+      (
+        file: 'coin_toss.wav',
+        id: _SfxId.coinToss,
+        isLineTap: false,
+        build: () => _generateDoubleToneWav(
+              freq1: 740,
+              freq2: 980,
+              durationMs: 100,
+            ),
+      ),
+      (
+        file: 'error_buzz.wav',
+        id: _SfxId.errorBuzz,
+        isLineTap: false,
+        build: () => _generateSweepWav(
+              startFreq: 220,
+              endFreq: 160,
+              durationMs: 110,
+              exponentialDecay: false,
+            ),
+      ),
+      (
+        file: 'timer_tick.wav',
+        id: _SfxId.timerTick,
+        isLineTap: false,
+        build: () => _generateToneWav(freq: 440, durationMs: 25, decay: true),
+      ),
+      (
+        file: 'emoji_pop.wav',
+        id: _SfxId.emojiPop,
+        isLineTap: false,
+        build: () => _generateDoubleToneWav(
+              freq1: 480,
+              freq2: 740,
+              durationMs: 90,
+            ),
+      ),
+      (
+        file: 'box_capture.wav',
+        id: _SfxId.boxCapture,
+        isLineTap: false,
+        build: () => _generateIntervalWav(
+              freq1: 523.25,
+              freq2: 659.25,
+              durationMs: 140,
+            ),
+      ),
+      (
+        file: 'match_win.wav',
+        id: _SfxId.matchWin,
+        isLineTap: false,
+        build: () => _generateArpeggioWav(
+              notes: const [523.25, 659.25, 783.99, 1046.50],
+              durationMs: 450,
+            ),
+      ),
+      (
+        file: 'match_tie.wav',
+        id: _SfxId.matchTie,
+        isLineTap: false,
+        build: () => _generateChordWav(
+              freqs: const [392.0, 523.25],
+              durationMs: 400,
+            ),
+      ),
+    ];
+
+    final total = specs.length;
+    for (int i = 0; i < total; i++) {
+      final spec = specs[i];
+      final filePath = '${dir.path}${Platform.pathSeparator}${spec.file}';
+      final file = File(filePath);
+
+      if (needsWrite || !await file.exists()) {
+        try {
+          await file.writeAsBytes(spec.build(), flush: true);
+        } catch (e) {
+          debugPrint('SFX write notice (${spec.file}): $e');
+        }
+      }
+
+      if (spec.isLineTap) {
+        _lineTapPath = filePath;
+        for (final p in _tapPool) {
+          await _warmPlayer(p, filePath, lowLatency: true);
+        }
+      } else if (spec.id != null) {
+        final player = AudioPlayer();
+        final isLong = spec.id == _SfxId.matchWin || spec.id == _SfxId.matchTie;
+        await _warmPlayer(player, filePath, lowLatency: !isLong);
+        _sfxPlayers[spec.id!] = player;
+        _sfxPaths[spec.id!] = filePath;
+      }
+
+      onProgress?.call((i + 1) / total);
     }
 
     try {
-      await _player.setReleaseMode(ReleaseMode.stop);
+      await _comboPlayer.setReleaseMode(ReleaseMode.stop);
     } catch (_) {}
 
-    // Pre-cache punchy 75ms acoustic tap pop
-    _lineTapWav = _generateSweepWav(
-      startFreq: 680,
-      endFreq: 860,
-      durationMs: 75,
-      exponentialDecay: true,
-    );
-    _timerTickWav = _generateToneWav(
-      freq: 440,
-      durationMs: 30,
-      decay: true,
-    );
-    _emojiWav = _generateDoubleToneWav(
-      freq1: 480,
-      freq2: 740,
-      durationMs: 90,
-    );
+    await prefs.setInt('sfx_cache_version', _sfxCacheVersion);
+    _hasCachedOnDevice = true;
+    _isPreloaded = true;
+  }
 
-    // Warm up the primary tap player so the first user tap is instantly heard
+  Future<Directory> _getSfxDirectory() async {
     try {
-      if (_lineTapWav != null) {
-        await _tapPool[0].setSource(BytesSource(_lineTapWav!));
+      final base = await getApplicationSupportDirectory();
+      final sfxDir = Directory('${base.path}${Platform.pathSeparator}dotbox_sfx');
+      if (!await sfxDir.exists()) {
+        await sfxDir.create(recursive: true);
       }
-    } catch (_) {}
+      return sfxDir;
+    } catch (_) {
+      final sfxDir = Directory(
+          '${Directory.systemTemp.path}${Platform.pathSeparator}dotbox_sfx');
+      if (!await sfxDir.exists()) {
+        await sfxDir.create(recursive: true);
+      }
+      return sfxDir;
+    }
+  }
+
+  Future<void> _warmPlayer(
+    AudioPlayer player,
+    String filePath, {
+    required bool lowLatency,
+  }) async {
+    try {
+      await player.setPlayerMode(
+        lowLatency ? PlayerMode.lowLatency : PlayerMode.mediaPlayer,
+      );
+      await player.setReleaseMode(ReleaseMode.stop);
+      await player.setSource(DeviceFileSource(filePath));
+    } catch (e) {
+      debugPrint('Audio warm notice: $e');
+    }
   }
 
   Future<void> toggleMute() async {
@@ -77,102 +313,144 @@ class SoundService {
     await prefs.setBool('sound_muted', _isMuted);
   }
 
-  // 1. Line Tap Sound (Punchy percussive pop with round-robin player pool + selectionClick)
-  Future<void> playLineTap() async {
-    HapticFeedback.selectionClick();
-    if (_isMuted) return;
-    _lineTapWav ??= _generateSweepWav(
-      startFreq: 680,
-      endFreq: 860,
-      durationMs: 75,
-      exponentialDecay: true,
-    );
-    _playTapWav(_lineTapWav!);
+  // --- UI Interaction Sounds ---
+
+  void playPrimaryTap() {
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.lightImpact();
+    }
+    _playCached(_SfxId.primaryTap);
   }
 
-  void _playTapWav(Uint8List wavBytes) {
+  void playSecondaryTap() {
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.selectionClick();
+    }
+    _playCached(_SfxId.secondaryTap);
+  }
+
+  void playIconTick() {
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.selectionClick();
+    }
+    _playCached(_SfxId.iconTick);
+  }
+
+  void playSelectBlip() {
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.selectionClick();
+    }
+    _playCached(_SfxId.selectBlip);
+  }
+
+  void playSwitchSnap() {
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.selectionClick();
+    }
+    _playCached(_SfxId.switchSnap);
+  }
+
+  void playHintChime() {
+    _playCached(_SfxId.hintChime);
+  }
+
+  void playUndoBlip() {
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.selectionClick();
+    }
+    _playCached(_SfxId.undoBlip);
+  }
+
+  void playCoinToss() {
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.lightImpact();
+    }
+    _playCached(_SfxId.coinToss);
+  }
+
+  void playErrorBuzz() {
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.heavyImpact();
+    }
+    _playCached(_SfxId.errorBuzz);
+  }
+
+  // --- Gameplay Sounds ---
+
+  Future<void> playLineTap() async {
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.lightImpact();
+    }
     if (_isMuted) return;
-    try {
-      final player = _tapPool[_poolIndex];
-      _poolIndex = (_poolIndex + 1) % _tapPool.length;
-      player.play(BytesSource(wavBytes), mode: PlayerMode.mediaPlayer).catchError((e) {
+    final path = _lineTapPath;
+    if (path != null) {
+      try {
+        final player = _tapPool[_poolIndex];
+        _poolIndex = (_poolIndex + 1) % _tapPool.length;
+        await player.stop();
+        await player.play(DeviceFileSource(path));
+      } catch (e) {
         debugPrint('Audio tap play notice: $e');
-      });
-    } catch (e) {
-      debugPrint('Audio tap engine notice: $e');
+      }
     }
   }
 
-  // 2. Box Capture Sound (Ascending two-note major interval C5 -> E5 over 140ms)
   Future<void> playBoxCapture({int comboCount = 1}) async {
-    HapticFeedback.mediumImpact();
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.mediumImpact();
+    }
     if (_isMuted) return;
-    // Pitch up slightly on multi-box combos
-    final pitchFactor = 1.0 + (comboCount - 1) * 0.12;
-    final wav = _generateIntervalWav(
-      freq1: 523.25 * pitchFactor, // C5
-      freq2: 659.25 * pitchFactor, // E5
-      durationMs: 140,
-    );
-    _playWav(wav);
+    if (comboCount <= 1) {
+      _playCached(_SfxId.boxCapture);
+    } else {
+      final pitchFactor = 1.0 + (comboCount - 1) * 0.12;
+      final wav = _generateIntervalWav(
+        freq1: 523.25 * pitchFactor,
+        freq2: 659.25 * pitchFactor,
+        durationMs: 140,
+      );
+      try {
+        await _comboPlayer.play(BytesSource(wav));
+      } catch (e) {
+        debugPrint('Audio combo notice: $e');
+      }
+    }
   }
 
-  // 3. Emoji Reaction Sound (Playful bubbly double-tone 480Hz -> 740Hz over 90ms)
   Future<void> playEmojiReaction() async {
-    HapticFeedback.lightImpact();
-    if (_isMuted) return;
-    _emojiWav ??= _generateDoubleToneWav(
-      freq1: 480,
-      freq2: 740,
-      durationMs: 90,
-    );
-    _playWav(_emojiWav!);
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.lightImpact();
+    }
+    _playCached(_SfxId.emojiPop);
   }
 
-  // 4. Timer Tick Sound (Soft wooden clock tick 440Hz over 25ms)
   Future<void> playTimerTick() async {
-    if (_isMuted) return;
-    _timerTickWav ??= _generateToneWav(
-      freq: 440,
-      durationMs: 25,
-      decay: true,
-    );
-    _playWav(_timerTickWav!);
+    _playCached(_SfxId.timerTick);
   }
 
-  // 5. Match End Sound (Fanfare C5 - E5 - G5 - C6 over 450ms or 2-note resolution chord on tie)
   Future<void> playMatchEnd({
     required bool isTie,
     required bool player1Won,
   }) async {
-    HapticFeedback.heavyImpact();
-    if (_isMuted) return;
-
-    final Uint8List wav;
-    if (isTie) {
-      // Balanced 2-note chord: C5 (523.25Hz) + G4 (392.0Hz)
-      wav = _generateChordWav(
-        freqs: [392.0, 523.25],
-        durationMs: 400,
-      );
-    } else {
-      // Celebratory 4-note arpeggio fanfare: C5 (523.25), E5 (659.25), G5 (783.99), C6 (1046.50)
-      wav = _generateArpeggioWav(
-        notes: [523.25, 659.25, 783.99, 1046.50],
-        durationMs: 450,
-      );
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.heavyImpact();
     }
-    _playWav(wav);
+    _playCached(isTie ? _SfxId.matchTie : _SfxId.matchWin);
   }
 
-  void _playWav(Uint8List wavBytes) {
+  void _playCached(_SfxId id) {
     if (_isMuted) return;
+    final player = _sfxPlayers[id];
+    final path = _sfxPaths[id];
+    if (player == null || path == null) return;
     try {
-      _player.play(BytesSource(wavBytes), mode: PlayerMode.mediaPlayer).catchError((e) {
-        debugPrint('Audio play notice: $e');
-      });
+      player.stop().then((_) => player.play(DeviceFileSource(path))).catchError(
+        (e) {
+          debugPrint('Audio play notice ($id): $e');
+        },
+      );
     } catch (e) {
-      debugPrint('Audio engine notice: $e');
+      debugPrint('Audio engine notice ($id): $e');
     }
   }
 
@@ -180,45 +458,31 @@ class SoundService {
 
   static Uint8List _buildWavHeader(int dataLength, int sampleRate) {
     final buffer = ByteData(44);
-    // RIFF identifier
     buffer.setUint8(0, 0x52); // 'R'
     buffer.setUint8(1, 0x49); // 'I'
     buffer.setUint8(2, 0x46); // 'F'
     buffer.setUint8(3, 0x46); // 'F'
-    // File length - 8
     buffer.setUint32(4, 36 + dataLength, Endian.little);
-    // WAVE identifier
-    buffer.setUint8(8, 0x57);  // 'W'
-    buffer.setUint8(9, 0x41);  // 'A'
+    buffer.setUint8(8, 0x57); // 'W'
+    buffer.setUint8(9, 0x41); // 'A'
     buffer.setUint8(10, 0x56); // 'V'
     buffer.setUint8(11, 0x45); // 'E'
-    // 'fmt ' chunk
     buffer.setUint8(12, 0x66); // 'f'
     buffer.setUint8(13, 0x6D); // 'm'
     buffer.setUint8(14, 0x74); // 't'
     buffer.setUint8(15, 0x20); // ' '
-    // Subchunk1Size (16 for PCM)
     buffer.setUint32(16, 16, Endian.little);
-    // AudioFormat (1 = PCM)
     buffer.setUint16(20, 1, Endian.little);
-    // NumChannels (1 = Mono)
     buffer.setUint16(22, 1, Endian.little);
-    // SampleRate
     buffer.setUint32(24, sampleRate, Endian.little);
-    // ByteRate (SampleRate * NumChannels * BitsPerSample/8)
-    buffer.setUint32(28, sampleRate * 1 * 2, Endian.little);
-    // BlockAlign (NumChannels * BitsPerSample/8)
+    buffer.setUint32(28, sampleRate * 2, Endian.little);
     buffer.setUint16(32, 2, Endian.little);
-    // BitsPerSample
     buffer.setUint16(34, 16, Endian.little);
-    // 'data' chunk
     buffer.setUint8(36, 0x64); // 'd'
     buffer.setUint8(37, 0x61); // 'a'
     buffer.setUint8(38, 0x74); // 't'
     buffer.setUint8(39, 0x61); // 'a'
-    // Subchunk2Size
     buffer.setUint32(40, dataLength, Endian.little);
-
     return buffer.buffer.asUint8List();
   }
 
@@ -237,15 +501,9 @@ class SoundService {
       final t = i / numSamples;
       final currentFreq = startFreq + (endFreq - startFreq) * t;
       phase += 2 * math.pi * currentFreq / sampleRate;
-
-      double envelope = 1.0;
-      if (exponentialDecay) {
-        envelope = math.exp(-2.8 * t);
-      } else {
-        envelope = 1.0 - t;
-      }
-
-      final sample = (math.sin(phase) * envelope * 28000).clamp(-32767, 32767).toInt();
+      final envelope = exponentialDecay ? math.exp(-2.8 * t) : (1.0 - t);
+      final sample =
+          (math.sin(phase) * envelope * 28000).clamp(-32767, 32767).toInt();
       data.setInt16(i * 2, sample, Endian.little);
     }
 
@@ -268,9 +526,10 @@ class SoundService {
     for (int i = 0; i < numSamples; i++) {
       final t = i / numSamples;
       final envelope = decay ? math.exp(-6.0 * t) : 1.0;
-      final sample = (math.sin(2 * math.pi * freq * (i / sampleRate)) * envelope * 26000)
-          .clamp(-32767, 32767)
-          .toInt();
+      final sample =
+          (math.sin(2 * math.pi * freq * (i / sampleRate)) * envelope * 26000)
+              .clamp(-32767, 32767)
+              .toInt();
       data.setInt16(i * 2, sample, Endian.little);
     }
 
@@ -296,9 +555,10 @@ class SoundService {
       final freq = isFirst ? freq1 : freq2;
       final localT = (i % halfSamples) / halfSamples;
       final envelope = math.sin(math.pi * localT);
-      final sample = (math.sin(2 * math.pi * freq * (i / sampleRate)) * envelope * 28000)
-          .clamp(-32767, 32767)
-          .toInt();
+      final sample =
+          (math.sin(2 * math.pi * freq * (i / sampleRate)) * envelope * 28000)
+              .clamp(-32767, 32767)
+              .toInt();
       data.setInt16(i * 2, sample, Endian.little);
     }
 
@@ -324,13 +584,16 @@ class SoundService {
       if (i < splitIndex) {
         final t = i / splitIndex;
         final env = math.sin(math.pi * t);
-        sampleVal = math.sin(2 * math.pi * freq1 * (i / sampleRate)) * env * 26000;
+        sampleVal =
+            math.sin(2 * math.pi * freq1 * (i / sampleRate)) * env * 26000;
       } else {
         final t = (i - splitIndex) / (numSamples - splitIndex);
         final env = math.exp(-2.5 * t);
-        sampleVal = math.sin(2 * math.pi * freq2 * (i / sampleRate)) * env * 28000;
+        sampleVal =
+            math.sin(2 * math.pi * freq2 * (i / sampleRate)) * env * 28000;
       }
-      data.setInt16(i * 2, sampleVal.clamp(-32767, 32767).toInt(), Endian.little);
+      data.setInt16(
+          i * 2, sampleVal.clamp(-32767, 32767).toInt(), Endian.little);
     }
 
     final header = _buildWavHeader(numSamples * 2, sampleRate);
@@ -359,9 +622,10 @@ class SoundService {
           : localSample / segmentSamples;
 
       final env = isLast ? math.exp(-1.8 * localT) : (1.0 - localT * 0.3);
-      final sample = (math.sin(2 * math.pi * freq * (i / sampleRate)) * env * 28000)
-          .clamp(-32767, 32767)
-          .toInt();
+      final sample =
+          (math.sin(2 * math.pi * freq * (i / sampleRate)) * env * 28000)
+              .clamp(-32767, 32767)
+              .toInt();
       data.setInt16(i * 2, sample, Endian.little);
     }
 
@@ -387,7 +651,8 @@ class SoundService {
       for (final f in freqs) {
         sum += math.sin(2 * math.pi * f * (i / sampleRate));
       }
-      final sample = (sum / freqs.length * env * 26000).clamp(-32767, 32767).toInt();
+      final sample =
+          (sum / freqs.length * env * 26000).clamp(-32767, 32767).toInt();
       data.setInt16(i * 2, sample, Endian.little);
     }
 
@@ -398,4 +663,3 @@ class SoundService {
     return fullWav;
   }
 }
-
