@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../constants/app_theme.dart';
 import '../models/game_models.dart';
 import '../services/settings_service.dart';
@@ -371,12 +372,17 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 14),
-                              _rowHeader(
-                                'Your color',
-                                'Line and claimed box color in AI, Online & local matches',
+                              const SizedBox(height: 16),
+                              _buildColorHeaderRow(
+                                title: 'Your color',
+                                subtitle:
+                                    'Line & box color in AI, Online & local matches',
+                                initial: _p1InitialCtrl.text.trim().isEmpty
+                                    ? 'M'
+                                    : _p1InitialCtrl.text.trim().toUpperCase(),
+                                colorOpt: AppTheme.colorById(_settings.p1ColorId),
                               ),
-                              const SizedBox(height: 10),
+                              const SizedBox(height: 12),
                               _buildColorPickerRow(
                                 selectedId: _settings.p1ColorId,
                                 onSelect: (id) {
@@ -420,6 +426,15 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                     ),
                                   ),
                                 ],
+                              ),
+                              const SizedBox(height: 14),
+                              _buildColorHeaderRow(
+                                title: 'Player 2 color',
+                                subtitle: 'Used in Pass & Play matches',
+                                initial: _p2InitialCtrl.text.trim().isEmpty
+                                    ? 'B'
+                                    : _p2InitialCtrl.text.trim().toUpperCase(),
+                                colorOpt: AppTheme.colorById(_settings.p2ColorId),
                               ),
                               const SizedBox(height: 12),
                               _buildColorPickerRow(
@@ -522,6 +537,52 @@ class _SettingsSheetState extends State<SettingsSheet> {
                             ),
                           ),
                         ),
+                        const SizedBox(height: 12),
+                        Material(
+                          color: AppTheme.surface,
+                          borderRadius:
+                              BorderRadius.circular(AppTheme.radiusCard),
+                          child: InkWell(
+                            onTap: _showDeveloperDialog,
+                            borderRadius:
+                                BorderRadius.circular(AppTheme.radiusCard),
+                            child: Container(
+                              constraints: const BoxConstraints(minHeight: 60),
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                borderRadius:
+                                    BorderRadius.circular(AppTheme.radiusCard),
+                                border: Border.all(
+                                  color: AppTheme.border,
+                                  width: AppTheme.borderWidth,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.code_rounded,
+                                    size: 26,
+                                    color: AppTheme.textPrimary,
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Text(
+                                      'Developer Info',
+                                      style: AppTheme.bodyStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    color: AppTheme.textMuted,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -531,6 +592,136 @@ class _SettingsSheetState extends State<SettingsSheet> {
           ),
         );
       },
+    );
+  }
+
+  Future<void> _openSocialUrl(String url) async {
+    SoundService().playIconTick();
+    final uri = Uri.parse(url);
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        showDotBoxSnackBar(context, 'Could not open link.', isError: true);
+      }
+    } catch (_) {
+      if (mounted) {
+        showDotBoxSnackBar(context, 'Could not open link.', isError: true);
+      }
+    }
+  }
+
+  void _showDeveloperDialog() {
+    SoundService().playIconTick();
+    showDialog(
+      context: context,
+      barrierColor: AppTheme.overlay,
+      builder: (ctx) => DotBoxDialog(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 84,
+              height: 84,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: AppTheme.borderStrong,
+                  width: AppTheme.borderWidth,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Image.asset(
+                'assets/file_00000000752881f4905e67938d6eac4a.png',
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Maruf Hossain',
+              style: AppTheme.displayStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Developer · DotBox',
+              style: AppTheme.bodyStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: AppTheme.textMuted,
+              ),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _socialIcon(
+                  label: 'LinkedIn',
+                  url: 'https://www.linkedin.com/in/marufhossain19',
+                  painter: _SocialLogoPainter(_SocialPlatform.linkedin),
+                ),
+                const SizedBox(width: 18),
+                _socialIcon(
+                  label: 'Facebook',
+                  url: 'https://www.facebook.com/marufhossain19',
+                  painter: _SocialLogoPainter(_SocialPlatform.facebook),
+                ),
+                const SizedBox(width: 18),
+                _socialIcon(
+                  label: 'Instagram',
+                  url: 'https://www.instagram.com/maruf_here_19',
+                  painter: _SocialLogoPainter(_SocialPlatform.instagram),
+                ),
+                const SizedBox(width: 18),
+                _socialIcon(
+                  label: 'GitHub',
+                  url: 'https://github.com/marufhossain19',
+                  painter: _SocialLogoPainter(_SocialPlatform.github),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            DotBoxPrimaryButton(
+              label: 'Close',
+              onPressed: () => Navigator.of(ctx).pop(),
+              height: 48,
+              fontSize: 18,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _socialIcon({
+    required String label,
+    required String url,
+    required CustomPainter painter,
+  }) {
+    return Semantics(
+      button: true,
+      label: 'Open $label profile',
+      child: Tooltip(
+        message: label,
+        child: GestureDetector(
+          onTap: () => _openSocialUrl(url),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Center(
+              child: SizedBox(
+                width: 34,
+                height: 34,
+                child: CustomPaint(painter: painter),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -595,13 +786,86 @@ class _SettingsSheetState extends State<SettingsSheet> {
     );
   }
 
+  Widget _buildColorHeaderRow({
+    required String title,
+    required String subtitle,
+    required String initial,
+    required PlayerColorOption colorOpt,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    title,
+                    style: AppTheme.bodyStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surface2,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      colorOpt.name,
+                      style: AppTheme.bodyStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: colorOpt.textColor(AppTheme.isDark),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: AppTheme.bodyStyle(
+                  fontSize: 13,
+                  color: AppTheme.textMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        // Live claimed-box preview tile
+        Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: colorOpt.fill,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            initial,
+            style: AppTheme.displayStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.inkOnAccent,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildColorPickerRow({
     required String selectedId,
     required ValueChanged<String> onSelect,
   }) {
-    return Wrap(
-      spacing: 10,
-      runSpacing: 10,
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         for (final colorOpt in AppTheme.playerColors)
           Semantics(
@@ -610,26 +874,38 @@ class _SettingsSheetState extends State<SettingsSheet> {
             label: '${colorOpt.name} color',
             child: GestureDetector(
               onTap: () => onSelect(colorOpt.id),
-              child: Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: colorOpt.fill,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: colorOpt.id == selectedId
-                        ? AppTheme.textPrimary
-                        : Colors.transparent,
-                    width: 2.5,
+              child: SizedBox(
+                width: 36,
+                height: 44,
+                child: Center(
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    padding: const EdgeInsets.all(2.5),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: colorOpt.id == selectedId
+                          ? Border.all(
+                              color: AppTheme.textPrimary,
+                              width: 2.0,
+                            )
+                          : null,
+                    ),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: colorOpt.fill,
+                        shape: BoxShape.circle,
+                      ),
+                      child: colorOpt.id == selectedId
+                          ? Icon(
+                              Icons.check_rounded,
+                              size: 16,
+                              color: AppTheme.inkOnAccent,
+                            )
+                          : null,
+                    ),
                   ),
                 ),
-                child: colorOpt.id == selectedId
-                    ? Icon(
-                        Icons.check_rounded,
-                        size: 20,
-                        color: AppTheme.inkOnAccent,
-                      )
-                    : null,
               ),
             ),
           ),
@@ -668,4 +944,158 @@ class _SettingsSheetState extends State<SettingsSheet> {
       ),
     );
   }
+}
+
+enum _SocialPlatform { linkedin, facebook, instagram, github }
+
+class _SocialLogoPainter extends CustomPainter {
+  final _SocialPlatform platform;
+
+  _SocialLogoPainter(this.platform);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final boxRadius = Radius.circular(w * 0.22);
+
+    switch (platform) {
+      case _SocialPlatform.linkedin:
+        // LinkedIn blue rounded square + white "in"
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, h), boxRadius),
+          Paint()..color = const Color(0xFF0A66C2),
+        );
+        final fg = Paint()..color = Colors.white;
+        canvas.drawCircle(Offset(w * 0.29, h * 0.29), w * 0.075, fg);
+        canvas.drawRect(
+          Rect.fromLTWH(w * 0.225, h * 0.42, w * 0.13, h * 0.37),
+          fg,
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(w * 0.44, h * 0.42, w * 0.125, h * 0.37),
+          fg,
+        );
+        final nPath = Path()
+          ..moveTo(w * 0.56, h * 0.50)
+          ..quadraticBezierTo(w * 0.65, h * 0.39, w * 0.74, h * 0.44)
+          ..quadraticBezierTo(w * 0.80, h * 0.48, w * 0.80, h * 0.58)
+          ..lineTo(w * 0.80, h * 0.79)
+          ..lineTo(w * 0.675, h * 0.79)
+          ..lineTo(w * 0.675, h * 0.58)
+          ..quadraticBezierTo(w * 0.675, h * 0.51, w * 0.615, h * 0.51)
+          ..quadraticBezierTo(w * 0.56, h * 0.51, w * 0.56, h * 0.58)
+          ..close();
+        canvas.drawPath(nPath, fg);
+        break;
+
+      case _SocialPlatform.facebook:
+        // Facebook blue rounded square + white "f"
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, h), boxRadius),
+          Paint()..color = const Color(0xFF1877F2),
+        );
+        final fPath = Path()
+          ..moveTo(w * 0.65, h * 0.56)
+          ..lineTo(w * 0.68, h * 0.42)
+          ..lineTo(w * 0.56, h * 0.42)
+          ..lineTo(w * 0.56, h * 0.33)
+          ..quadraticBezierTo(w * 0.56, h * 0.27, w * 0.63, h * 0.27)
+          ..lineTo(w * 0.69, h * 0.27)
+          ..lineTo(w * 0.69, h * 0.15)
+          ..quadraticBezierTo(w * 0.62, h * 0.14, w * 0.57, h * 0.14)
+          ..quadraticBezierTo(w * 0.43, h * 0.14, w * 0.43, h * 0.31)
+          ..lineTo(w * 0.43, h * 0.42)
+          ..lineTo(w * 0.33, h * 0.42)
+          ..lineTo(w * 0.33, h * 0.56)
+          ..lineTo(w * 0.43, h * 0.56)
+          ..lineTo(w * 0.43, h * 1.00)
+          ..lineTo(w * 0.56, h * 1.00)
+          ..lineTo(w * 0.56, h * 0.56)
+          ..close();
+        canvas.drawPath(fPath, Paint()..color = Colors.white);
+        break;
+
+      case _SocialPlatform.instagram:
+        // Instagram gradient rounded square + white camera glyph
+        final rect = Rect.fromLTWH(0, 0, w, h);
+        final grad = const LinearGradient(
+          begin: Alignment.bottomLeft,
+          end: Alignment.topRight,
+          colors: [
+            Color(0xFFFEDA75),
+            Color(0xFFFA7E1E),
+            Color(0xFFD62976),
+            Color(0xFF962FBF),
+            Color(0xFF4F5BD5),
+          ],
+        ).createShader(rect);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, boxRadius),
+          Paint()..shader = grad,
+        );
+        final stroke = Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = w * 0.08;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(w * 0.18, h * 0.18, w * 0.64, h * 0.64),
+            Radius.circular(w * 0.16),
+          ),
+          stroke,
+        );
+        canvas.drawCircle(Offset(w / 2, h / 2), w * 0.155, stroke);
+        canvas.drawCircle(
+          Offset(w * 0.69, h * 0.31),
+          w * 0.055,
+          Paint()..color = Colors.white,
+        );
+        break;
+
+      case _SocialPlatform.github:
+        // GitHub dark rounded square + white Octocat silhouette
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, h), boxRadius),
+          Paint()..color = const Color(0xFF24292F),
+        );
+        final fg = Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.fill;
+        final path = Path()
+          ..moveTo(w * 0.50, h * 0.14)
+          ..cubicTo(w * 0.30, h * 0.14, w * 0.14, h * 0.30, w * 0.14, h * 0.50)
+          ..cubicTo(w * 0.14, h * 0.66, w * 0.24, h * 0.79, w * 0.38, h * 0.84)
+          ..cubicTo(w * 0.40, h * 0.85, w * 0.41, h * 0.83, w * 0.41, h * 0.82)
+          ..lineTo(w * 0.41, h * 0.75)
+          ..cubicTo(w * 0.31, h * 0.77, w * 0.29, h * 0.71, w * 0.29, h * 0.71)
+          ..cubicTo(w * 0.27, h * 0.67, w * 0.25, h * 0.65, w * 0.25, h * 0.65)
+          ..cubicTo(w * 0.22, h * 0.63, w * 0.25, h * 0.63, w * 0.25, h * 0.63)
+          ..cubicTo(w * 0.29, h * 0.64, w * 0.31, h * 0.67, w * 0.31, h * 0.67)
+          ..cubicTo(w * 0.34, h * 0.72, w * 0.39, h * 0.71, w * 0.41, h * 0.70)
+          ..cubicTo(w * 0.42, h * 0.68, w * 0.43, h * 0.66, w * 0.44, h * 0.65)
+          ..cubicTo(w * 0.36, h * 0.64, w * 0.27, h * 0.61, w * 0.27, h * 0.48)
+          ..cubicTo(w * 0.27, h * 0.44, w * 0.29, h * 0.41, w * 0.31, h * 0.38)
+          ..cubicTo(w * 0.31, h * 0.37, w * 0.29, h * 0.34, w * 0.31, h * 0.29)
+          ..cubicTo(w * 0.31, h * 0.29, w * 0.35, h * 0.28, w * 0.41, h * 0.33)
+          ..cubicTo(w * 0.44, h * 0.32, w * 0.47, h * 0.32, w * 0.50, h * 0.32)
+          ..cubicTo(w * 0.53, h * 0.32, w * 0.56, h * 0.32, w * 0.59, h * 0.33)
+          ..cubicTo(w * 0.65, h * 0.28, w * 0.69, h * 0.29, w * 0.69, h * 0.29)
+          ..cubicTo(w * 0.71, h * 0.34, w * 0.69, h * 0.37, w * 0.69, h * 0.38)
+          ..cubicTo(w * 0.71, h * 0.41, w * 0.73, h * 0.44, w * 0.73, h * 0.48)
+          ..cubicTo(w * 0.73, h * 0.61, w * 0.64, h * 0.64, w * 0.56, h * 0.65)
+          ..cubicTo(w * 0.57, h * 0.66, w * 0.59, h * 0.68, w * 0.59, h * 0.72)
+          ..lineTo(w * 0.59, h * 0.82)
+          ..cubicTo(w * 0.59, h * 0.83, w * 0.60, h * 0.85, w * 0.62, h * 0.84)
+          ..cubicTo(w * 0.76, h * 0.79, w * 0.86, h * 0.66, w * 0.86, h * 0.50)
+          ..cubicTo(w * 0.86, h * 0.30, w * 0.70, h * 0.14, w * 0.50, h * 0.14)
+          ..close();
+        canvas.drawPath(path, fg);
+        break;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SocialLogoPainter oldDelegate) =>
+      oldDelegate.platform != platform;
 }

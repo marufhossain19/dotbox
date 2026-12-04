@@ -153,10 +153,10 @@ class AppTheme {
     ),
     PlayerColorOption(
       id: 'amber',
-      name: 'Amber',
-      fill: Color(0xFFF59E0B),
-      textOnDark: Color(0xFFFBBF24),
-      textOnLight: Color(0xFFB45309),
+      name: 'Gold',
+      fill: Color(0xFFFFC93C),
+      textOnDark: Color(0xFFFFD86B),
+      textOnLight: Color(0xFF9A6700),
     ),
   ];
 

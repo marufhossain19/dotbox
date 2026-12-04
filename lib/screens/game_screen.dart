@@ -1449,11 +1449,11 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                 confettiController: _confettiController,
                 blastDirectionality: BlastDirectionality.explosive,
                 shouldLoop: false,
-                colors: const [
+                colors: [
                   AppTheme.primaryYellow,
-                  AppTheme.playerBlue,
-                  AppTheme.aiCoral,
-                  Color(0xFFFAFAFA),
+                  _p1Color.fill,
+                  _p2Color.fill,
+                  const Color(0xFFFAFAFA),
                 ],
                 numberOfParticles: 45,
                 maxBlastForce: 26,
@@ -1468,10 +1468,10 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                 confettiController: _confettiController,
                 blastDirection: math.pi / 4,
                 shouldLoop: false,
-                colors: const [
+                colors: [
                   AppTheme.primaryYellow,
-                  AppTheme.playerBlue,
-                  AppTheme.aiCoral,
+                  _p1Color.fill,
+                  _p2Color.fill,
                 ],
                 numberOfParticles: 24,
                 maxBlastForce: 28,
@@ -1486,10 +1486,10 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                 confettiController: _confettiController,
                 blastDirection: 3 * math.pi / 4,
                 shouldLoop: false,
-                colors: const [
+                colors: [
                   AppTheme.primaryYellow,
-                  AppTheme.playerBlue,
-                  AppTheme.aiCoral,
+                  _p1Color.fill,
+                  _p2Color.fill,
                 ],
                 numberOfParticles: 24,
                 maxBlastForce: 28,
