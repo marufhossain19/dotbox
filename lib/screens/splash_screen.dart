@@ -25,42 +25,47 @@ class _SplashScreenState extends State<SplashScreen>
   late Animation<double> _dashAnim;
   late Animation<double> _solidBoxAnim;
   late Animation<double> _wordmarkAnim;
+  late Animation<double> _loaderAnim;
   bool _tickSoundPlayed = false;
   bool _navigated = false;
   bool _animCompleted = false;
   bool _preloadCompleted = false;
-  double _preloadProgress = 0.0;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2000),
+      duration: Duration(milliseconds: widget.isReplay ? 2000 : 2800),
     );
 
     _dotAnim = CurvedAnimation(
       parent: _controller,
-      curve: const Interval(0.00, 0.35, curve: Curves.easeOut),
+      curve: const Interval(0.00, 0.30, curve: Curves.easeOut),
     );
 
     _dashAnim = CurvedAnimation(
       parent: _controller,
-      curve: const Interval(0.30, 0.60, curve: Curves.easeIn),
+      curve: const Interval(0.25, 0.55, curve: Curves.easeIn),
     );
 
     _solidBoxAnim = CurvedAnimation(
       parent: _controller,
-      curve: const Interval(0.55, 0.85, curve: Curves.easeInOutCubic),
+      curve: const Interval(0.45, 0.75, curve: Curves.easeInOutCubic),
     );
 
     _wordmarkAnim = CurvedAnimation(
       parent: _controller,
-      curve: const Interval(0.75, 1.00, curve: Curves.easeOutCubic),
+      curve: const Interval(0.62, 0.88, curve: Curves.easeOutCubic),
+    );
+
+    _loaderAnim = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 1.0, curve: Curves.easeInOutCubic),
     );
 
     _controller.addListener(() {
-      if (_controller.value >= 0.55 && !_tickSoundPlayed) {
+      if (_controller.value >= 0.45 && !_tickSoundPlayed) {
         _tickSoundPlayed = true;
         SoundService().playTimerTick();
       }
@@ -75,21 +80,10 @@ class _SplashScreenState extends State<SplashScreen>
 
     if (widget.isReplay || SoundService().isPreloaded) {
       _preloadCompleted = true;
-      _preloadProgress = 1.0;
     } else {
-      SoundService().preloadAll(
-        onProgress: (p) {
-          if (!mounted) return;
-          setState(() {
-            _preloadProgress = p;
-          });
-        },
-      ).then((_) {
+      SoundService().preloadAll().then((_) {
         if (!mounted) return;
-        setState(() {
-          _preloadCompleted = true;
-          _preloadProgress = 1.0;
-        });
+        _preloadCompleted = true;
         _tryNavigate();
       });
     }
@@ -152,82 +146,84 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   Widget build(BuildContext context) {
     final showLoader = !widget.isReplay && !SoundService().isPreloaded;
-    final percent = (_preloadProgress * 100).round().clamp(0, 100);
 
     return GestureDetector(
       onTap: _skipOrDismiss,
       child: Scaffold(
         backgroundColor: AppTheme.background,
         body: SafeArea(
-          child: Stack(
-            children: [
-              Center(
-                child: AnimatedBuilder(
-                  animation: _controller,
-                  builder: (context, child) {
-                    return DotBoxLogo(
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) {
+              final progress = _loaderAnim.value;
+              final percent = (progress * 100).round().clamp(0, 100);
+              return Stack(
+                children: [
+                  Center(
+                    child: DotBoxLogo(
                       size: 140,
                       showWordmark: true,
                       dotProgress: _dotAnim.value,
                       dashedProgress: _dashAnim.value,
                       solidBoxProgress: _solidBoxAnim.value,
                       wordmarkProgress: _wordmarkAnim.value,
-                    );
-                  },
-                ),
-              ),
-              if (showLoader)
-                Positioned(
-                  left: 56,
-                  right: 56,
-                  bottom: 48,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(999),
-                        child: Container(
-                          height: 22,
-                          decoration: BoxDecoration(
-                            color: AppTheme.surface2,
+                    ),
+                  ),
+                  if (showLoader)
+                    Positioned(
+                      left: 56,
+                      right: 56,
+                      bottom: 48,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ClipRRect(
                             borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: AppTheme.border,
-                              width: 1.5,
+                            child: Container(
+                              height: 22,
+                              decoration: BoxDecoration(
+                                color: AppTheme.surface2,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: AppTheme.border,
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: Stack(
+                                children: [
+                                  FractionallySizedBox(
+                                    widthFactor: progress.clamp(0.06, 1.0),
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.primaryYellow,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                      ),
+                                    ),
+                                  ),
+                                  Center(
+                                    child: Text(
+                                      '$percent%',
+                                      style: AppTheme.displayStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: percent >= 45
+                                            ? AppTheme.inkOnYellow
+                                            : AppTheme.textPrimary,
+                                        tabularFigures: true,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                          child: Stack(
-                            children: [
-                              FractionallySizedBox(
-                                widthFactor: _preloadProgress.clamp(0.08, 1.0),
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.primaryYellow,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                ),
-                              ),
-                              Center(
-                                child: Text(
-                                  '$percent%',
-                                  style: AppTheme.displayStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: percent >= 45
-                                        ? AppTheme.inkOnYellow
-                                        : AppTheme.textPrimary,
-                                    tabularFigures: true,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
-            ],
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ),

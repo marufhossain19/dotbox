@@ -13,6 +13,7 @@ enum AiDifficulty {
 enum OnlineRole {
   host, // Player 1 (Sky Blue)
   join, // Player 2 (Bright Red)
+  quickMatch, // Auto-matched via public queue
 }
 
 class LineKey {

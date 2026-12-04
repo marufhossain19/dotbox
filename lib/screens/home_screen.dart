@@ -52,8 +52,39 @@ class _HomeScreenState extends State<HomeScreen> {
     return (1000 + rng.nextInt(9000)).toString();
   }
 
+  void _onQuickMatchPressed() {
+    SoundService().playPrimaryTap();
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        pageBuilder: (context, anim, secAnim) => GameScreen(
+          gameMode: GameMode.online,
+          aiDifficulty: _selectedDifficulty,
+          onlineRole: OnlineRole.quickMatch,
+          gridSize: _selectedGridSize,
+          roomCode: null,
+        ),
+        transitionDuration:
+            reduceMotion ? Duration.zero : const Duration(milliseconds: 180),
+        transitionsBuilder: (context, anim, secAnim, child) {
+          return FadeTransition(
+            opacity: anim,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0.03, 0),
+                end: Offset.zero,
+              ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOut)),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _onStartPressed() {
-    if (_selectedMode == GameMode.online) {
+    if (_selectedMode == GameMode.online &&
+        _selectedRole != OnlineRole.quickMatch) {
       final code = _roomCodeCtrl.text.trim();
       if (code.length != 4 || int.tryParse(code) == null) {
         setState(() {
@@ -79,8 +110,10 @@ class _HomeScreenState extends State<HomeScreen> {
           aiDifficulty: _selectedDifficulty,
           onlineRole: _selectedRole,
           gridSize: _selectedGridSize,
-          roomCode:
-              _selectedMode == GameMode.online ? _roomCodeCtrl.text.trim() : null,
+          roomCode: (_selectedMode == GameMode.online &&
+                  _selectedRole != OnlineRole.quickMatch)
+              ? _roomCodeCtrl.text.trim()
+              : null,
         ),
         transitionDuration:
             reduceMotion ? Duration.zero : const Duration(milliseconds: 180),
@@ -252,19 +285,48 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(height: 18),
 
                     // Section 2: Board Size
-                    Text(
-                      'BOARD SIZE',
-                      style: AppTheme.sectionLabelStyle(),
-                    ),
-                    const SizedBox(height: 12),
                     Row(
                       children: [
-                        _buildSizeChip(size: 3, title: '3×3', sub: '9 boxes'),
-                        const SizedBox(width: 10),
-                        _buildSizeChip(size: 4, title: '4×4', sub: '16 boxes'),
-                        const SizedBox(width: 10),
-                        _buildSizeChip(size: 5, title: '5×5', sub: '25 boxes'),
+                        Text(
+                          'BOARD SIZE',
+                          style: AppTheme.sectionLabelStyle(),
+                        ),
+                        if (_selectedMode == GameMode.online &&
+                            _selectedRole == OnlineRole.join) ...[
+                          const Spacer(),
+                          Text(
+                            'SYNCED FROM HOST',
+                            style: AppTheme.bodyStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.textMuted,
+                            ),
+                          ),
+                        ],
                       ],
+                    ),
+                    const SizedBox(height: 12),
+                    IgnorePointer(
+                      ignoring: _selectedMode == GameMode.online &&
+                          _selectedRole == OnlineRole.join,
+                      child: Opacity(
+                        opacity: (_selectedMode == GameMode.online &&
+                                _selectedRole == OnlineRole.join)
+                            ? 0.45
+                            : 1.0,
+                        child: Row(
+                          children: [
+                            _buildSizeChip(
+                                size: 3, title: '3×3', sub: '9 boxes'),
+                            const SizedBox(width: 10),
+                            _buildSizeChip(
+                                size: 4, title: '4×4', sub: '16 boxes'),
+                            const SizedBox(width: 10),
+                            _buildSizeChip(
+                                size: 5, title: '5×5', sub: '25 boxes'),
+                          ],
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 16),
                   ],
@@ -302,6 +364,96 @@ class _HomeScreenState extends State<HomeScreen> {
         Divider(height: 1, color: AppTheme.border),
         const SizedBox(height: 14),
 
+        // 1-Tap Quick Match Row
+        Semantics(
+          button: true,
+          label: 'Quick Match. Auto-pair with an online player',
+          child: Material(
+            color: AppTheme.surface2,
+            borderRadius: BorderRadius.circular(AppTheme.radiusSegment),
+            child: InkWell(
+              onTap: _onQuickMatchPressed,
+              borderRadius: BorderRadius.circular(AppTheme.radiusSegment),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSegment),
+                  border: Border.all(
+                    color: AppTheme.borderStrong,
+                    width: AppTheme.borderWidth,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: AppTheme.primaryYellow,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.bolt_rounded,
+                        size: 20,
+                        color: AppTheme.inkOnYellow,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Quick Match',
+                            style: AppTheme.displayStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            'Auto-pair with an online player',
+                            style: AppTheme.bodyStyle(
+                              fontSize: 12,
+                              color: AppTheme.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: AppTheme.textMuted,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        Row(
+          children: [
+            Expanded(child: Divider(height: 1, color: AppTheme.border)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Text(
+                'OR ROOM CODE',
+                style: AppTheme.bodyStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 11 * 0.08,
+                  color: AppTheme.textMuted,
+                ),
+              ),
+            ),
+            Expanded(child: Divider(height: 1, color: AppTheme.border)),
+          ],
+        ),
+        const SizedBox(height: 14),
+
         // Create Room / Join Room segmented control
         DotBoxSegmentedControl<OnlineRole>(
           items: const [
@@ -317,7 +469,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (_roomCodeCtrl.text == _lastGeneratedCode) {
                   _roomCodeCtrl.clear();
                 }
-              } else {
+              } else if (role == OnlineRole.host) {
                 if (_roomCodeCtrl.text.isEmpty ||
                     _roomCodeCtrl.text.length != 4) {
                   _lastGeneratedCode = _generateRoomCode();

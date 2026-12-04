@@ -92,7 +92,8 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 28),
+                      const Spacer(),
+                      const SizedBox(height: 20),
 
                       // Hello Animation Graphic from assets
                       SizedBox(
@@ -111,7 +112,7 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                           },
                         ),
                       ),
-                      const SizedBox(height: 28),
+                      const SizedBox(height: 18),
 
                       // Headline
                       Text(

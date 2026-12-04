@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../constants/app_theme.dart';
 import '../models/game_models.dart';
 import '../services/settings_service.dart';
+import '../services/sound_service.dart';
 import 'dotbox_logo.dart';
 import 'ds_components.dart';
 
@@ -370,6 +371,19 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                   ),
                                 ],
                               ),
+                              const SizedBox(height: 14),
+                              _rowHeader(
+                                'Your color',
+                                'Line and claimed box color in AI, Online & local matches',
+                              ),
+                              const SizedBox(height: 10),
+                              _buildColorPickerRow(
+                                selectedId: _settings.p1ColorId,
+                                onSelect: (id) {
+                                  SoundService().playSelectBlip();
+                                  _settings.setPlayer1Color(id);
+                                },
+                              ),
                               Padding(
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 14),
@@ -377,7 +391,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                               ),
                               _rowHeader(
                                 'Player 2 (Pass & Play)',
-                                'Local opponent name and box initial',
+                                'Local opponent name, box initial, and color',
                               ),
                               const SizedBox(height: 10),
                               Row(
@@ -407,6 +421,42 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                   ),
                                 ],
                               ),
+                              const SizedBox(height: 12),
+                              _buildColorPickerRow(
+                                selectedId: _settings.p2ColorId,
+                                onSelect: (id) {
+                                  SoundService().playSelectBlip();
+                                  _settings.setPlayer2Color(id);
+                                },
+                              ),
+                              if (AppTheme.colorsAreTooClose(
+                                AppTheme.colorById(_settings.p1ColorId),
+                                AppTheme.colorById(_settings.p2ColorId),
+                              )) ...[
+                                const SizedBox(height: 12),
+                                Row(
+                                  children: [
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: const BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: AppTheme.primaryYellow,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Shades are too close — matches will fall back to Blue & Coral.',
+                                        style: AppTheme.bodyStyle(
+                                          fontSize: 12,
+                                          color: AppTheme.textMuted,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -542,6 +592,48 @@ class _SettingsSheetState extends State<SettingsSheet> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildColorPickerRow({
+    required String selectedId,
+    required ValueChanged<String> onSelect,
+  }) {
+    return Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      children: [
+        for (final colorOpt in AppTheme.playerColors)
+          Semantics(
+            button: true,
+            selected: colorOpt.id == selectedId,
+            label: '${colorOpt.name} color',
+            child: GestureDetector(
+              onTap: () => onSelect(colorOpt.id),
+              child: Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: colorOpt.fill,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: colorOpt.id == selectedId
+                        ? AppTheme.textPrimary
+                        : Colors.transparent,
+                    width: 2.5,
+                  ),
+                ),
+                child: colorOpt.id == selectedId
+                    ? Icon(
+                        Icons.check_rounded,
+                        size: 20,
+                        color: AppTheme.inkOnAccent,
+                      )
+                    : null,
+              ),
+            ),
+          ),
+      ],
     );
   }
 

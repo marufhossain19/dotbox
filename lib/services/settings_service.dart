@@ -12,6 +12,8 @@ class SettingsService extends ChangeNotifier {
   String _p2Name = 'Player 2';
   String _p1Initial = 'A';
   String _p2Initial = 'B';
+  String _p1ColorId = 'blue';
+  String _p2ColorId = 'coral';
   int _turnTimerSeconds = 0; // 0 = Off, 15, 30
   bool _hasCompletedOnboarding = false;
   ThemeMode _themeMode = ThemeMode.dark;
@@ -23,6 +25,8 @@ class SettingsService extends ChangeNotifier {
   String get p2Name => _p2Name.trim().isEmpty ? 'Player 2' : _p2Name.trim();
   String get p1Initial => _p1Initial.trim().isEmpty ? 'A' : _p1Initial.trim().toUpperCase();
   String get p2Initial => _p2Initial.trim().isEmpty ? 'B' : _p2Initial.trim().toUpperCase();
+  String get p1ColorId => _p1ColorId;
+  String get p2ColorId => _p2ColorId;
   int get turnTimerSeconds => _turnTimerSeconds;
   bool get isSoundMuted => SoundService().isMuted;
   bool get hasCompletedOnboarding => _hasCompletedOnboarding;
@@ -53,6 +57,8 @@ class SettingsService extends ChangeNotifier {
     _p2Name = prefs.getString('p2_name') ?? 'Player 2';
     _p1Initial = prefs.getString('p1_initial') ?? 'A';
     _p2Initial = prefs.getString('p2_initial') ?? 'B';
+    _p1ColorId = prefs.getString('p1_color_id') ?? 'blue';
+    _p2ColorId = prefs.getString('p2_color_id') ?? 'coral';
     _turnTimerSeconds = prefs.getInt('turn_timer_sec') ?? 0;
     _hasCompletedOnboarding = prefs.getBool('has_completed_onboarding') ?? false;
     _hapticsEnabled = prefs.getBool('haptics_enabled') ?? true;
@@ -150,6 +156,20 @@ class SettingsService extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('p2_name', _p2Name);
     await prefs.setString('p2_initial', _p2Initial);
+    notifyListeners();
+  }
+
+  Future<void> setPlayer1Color(String colorId) async {
+    _p1ColorId = colorId;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('p1_color_id', _p1ColorId);
+    notifyListeners();
+  }
+
+  Future<void> setPlayer2Color(String colorId) async {
+    _p2ColorId = colorId;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('p2_color_id', _p2ColorId);
     notifyListeners();
   }
 

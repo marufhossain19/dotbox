@@ -1,5 +1,28 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../services/settings_service.dart';
+
+class PlayerColorOption {
+  final String id;
+  final String name;
+  final Color fill;
+  final Color textOnDark;
+  final Color textOnLight;
+
+  const PlayerColorOption({
+    required this.id,
+    required this.name,
+    required this.fill,
+    required this.textOnDark,
+    required this.textOnLight,
+  });
+
+  Color textColor(bool isDark) => isDark ? textOnDark : textOnLight;
+
+  Color activeCardBg(bool isDark) => isDark
+      ? Color.lerp(const Color(0xFF121212), fill, 0.12)!
+      : Color.lerp(const Color(0xFFFFFFFF), fill, 0.10)!;
+}
 
 /// Central design system tokens for DotBox (Dark: true black, Light: crisp white).
 /// Zero purple/indigo/navy tints; pure neutral greys with Yellow, Blue, and Coral accents.
@@ -76,6 +99,101 @@ class AppTheme {
   static const Color amberWarning = primaryYellow;
   static const Color errorColor = aiCoral;
   static const Color successColor = primaryYellow;
+
+  // --- Customizable 8-Color Player Palette ---
+  static const List<PlayerColorOption> playerColors = [
+    PlayerColorOption(
+      id: 'blue',
+      name: 'Blue',
+      fill: Color(0xFF0A84FF),
+      textOnDark: Color(0xFF5AB0FF),
+      textOnLight: Color(0xFF0060D6),
+    ),
+    PlayerColorOption(
+      id: 'coral',
+      name: 'Coral',
+      fill: Color(0xFFFF5D7A),
+      textOnDark: Color(0xFFFF8FA3),
+      textOnLight: Color(0xFFC72A47),
+    ),
+    PlayerColorOption(
+      id: 'emerald',
+      name: 'Emerald',
+      fill: Color(0xFF10B981),
+      textOnDark: Color(0xFF34D399),
+      textOnLight: Color(0xFF047857),
+    ),
+    PlayerColorOption(
+      id: 'orange',
+      name: 'Orange',
+      fill: Color(0xFFFF8A00),
+      textOnDark: Color(0xFFFFB04D),
+      textOnLight: Color(0xFFC25E00),
+    ),
+    PlayerColorOption(
+      id: 'cyan',
+      name: 'Cyan',
+      fill: Color(0xFF06B6D4),
+      textOnDark: Color(0xFF22D3EE),
+      textOnLight: Color(0xFF0E7490),
+    ),
+    PlayerColorOption(
+      id: 'magenta',
+      name: 'Magenta',
+      fill: Color(0xFFEC4899),
+      textOnDark: Color(0xFFF472B6),
+      textOnLight: Color(0xFFBE185D),
+    ),
+    PlayerColorOption(
+      id: 'lime',
+      name: 'Lime',
+      fill: Color(0xFF84CC16),
+      textOnDark: Color(0xFFA3E635),
+      textOnLight: Color(0xFF4D7C0F),
+    ),
+    PlayerColorOption(
+      id: 'amber',
+      name: 'Amber',
+      fill: Color(0xFFF59E0B),
+      textOnDark: Color(0xFFFBBF24),
+      textOnLight: Color(0xFFB45309),
+    ),
+  ];
+
+  static PlayerColorOption colorById(String? id) {
+    if (id != null) {
+      for (final c in playerColors) {
+        if (c.id == id) return c;
+      }
+    }
+    return playerColors.first;
+  }
+
+  /// Returns true if two player colors are identical or within 35° of hue.
+  static bool colorsAreTooClose(PlayerColorOption a, PlayerColorOption b) {
+    if (a.id == b.id) return true;
+    final hueA = HSLColor.fromColor(a.fill).hue;
+    final hueB = HSLColor.fromColor(b.fill).hue;
+    final diff = (hueA - hueB).abs();
+    final circularDiff = math.min(diff, 360.0 - diff);
+    return circularDiff < 35.0;
+  }
+
+  /// Resolves player 1 and player 2 colors, falling back to default Blue & Coral
+  /// when their shades are identical or too close.
+  static ({PlayerColorOption p1, PlayerColorOption p2, bool didFallback})
+      resolveMatchColors(String? p1Id, String? p2Id) {
+    final c1 = colorById(p1Id ?? 'blue');
+    final c2 = colorById(p2Id ?? 'coral');
+    if (colorsAreTooClose(c1, c2)) {
+      return (
+        p1: colorById('blue'),
+        p2: colorById('coral'),
+        didFallback: true,
+      );
+    }
+    return (p1: c1, p2: c2, didFallback: false);
+  }
 
   // --- Radii & Spacing ---
   static const double screenPaddingH = 20.0;

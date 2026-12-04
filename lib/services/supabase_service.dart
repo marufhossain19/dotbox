@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../models/game_models.dart';
 
 class OnlineMatchConfig {
   final int gridSize;
@@ -8,6 +10,8 @@ class OnlineMatchConfig {
   final String hostInitial;
   final String joinerName;
   final String joinerInitial;
+  final String hostColorId;
+  final String joinerColorId;
 
   const OnlineMatchConfig({
     required this.gridSize,
@@ -15,6 +19,8 @@ class OnlineMatchConfig {
     required this.hostInitial,
     required this.joinerName,
     required this.joinerInitial,
+    this.hostColorId = 'blue',
+    this.joinerColorId = 'coral',
   });
 }
 
@@ -36,6 +42,9 @@ class SupabaseService {
   String? get currentRoomCode => _currentRoomCode;
 
   Timer? _joinVerificationTimer;
+  RealtimeChannel? _quickMatchChannel;
+  Timer? _quickMatchTimer;
+  Timer? _quickMatchFallbackTimer;
 
   // Callbacks
   Function(String lineKey, int player)? onRemoteMove;
@@ -80,6 +89,7 @@ class SupabaseService {
     required String roomCode,
     required String playerName,
     required String playerInitial,
+    String playerColorId = 'blue',
     required String role, // 'host' or 'join'
     required int gridSize,
   }) async {
@@ -128,6 +138,7 @@ class SupabaseService {
         final hostGridSize = data['gridSize'] as int? ?? gridSize;
         final hostName = data['hostName'] as String? ?? 'Host';
         final hostInitial = data['hostInitial'] as String? ?? 'A';
+        final hostColorId = data['hostColorId'] as String? ?? 'blue';
 
         if (role == 'join') {
           _joinVerificationTimer?.cancel();
@@ -139,11 +150,14 @@ class SupabaseService {
               hostInitial: hostInitial,
               joinerName: playerName,
               joinerInitial: playerInitial,
+              hostColorId: hostColorId,
+              joinerColorId: playerColorId,
             ));
             // Acknowledge to Host
             broadcastJoinerReady(
               joinerName: playerName,
               joinerInitial: playerInitial,
+              joinerColorId: playerColorId,
             );
           }
         }
@@ -154,6 +168,7 @@ class SupabaseService {
         final data = extractData(payload);
         final joinerName = data['joinerName'] as String? ?? 'Player 2';
         final joinerInitial = data['joinerInitial'] as String? ?? 'B';
+        final joinerColorId = data['joinerColorId'] as String? ?? 'coral';
 
         if (role == 'host' && !matchStarted) {
           matchStarted = true;
@@ -163,6 +178,8 @@ class SupabaseService {
             hostInitial: playerInitial,
             joinerName: joinerName,
             joinerInitial: joinerInitial,
+            hostColorId: playerColorId,
+            joinerColorId: joinerColorId,
           ));
         }
       });
@@ -219,6 +236,7 @@ class SupabaseService {
             gridSize: gridSize,
             hostName: playerName,
             hostInitial: playerInitial,
+            hostColorId: playerColorId,
           );
 
           if (!matchStarted) {
@@ -229,6 +247,9 @@ class SupabaseService {
               hostInitial: playerInitial,
               joinerName: joinerPresence['name'] as String? ?? 'Player 2',
               joinerInitial: joinerPresence['initial'] as String? ?? 'B',
+              hostColorId: playerColorId,
+              joinerColorId:
+                  joinerPresence['colorId'] as String? ?? 'coral',
             ));
           }
         }
@@ -240,6 +261,7 @@ class SupabaseService {
           final hostGridSize = hostPresence['gridSize'] as int? ?? gridSize;
           final hostName = hostPresence['name'] as String? ?? 'Host';
           final hostInitial = hostPresence['initial'] as String? ?? 'A';
+          final hostColorId = hostPresence['colorId'] as String? ?? 'blue';
 
           if (!matchStarted) {
             matchStarted = true;
@@ -249,10 +271,13 @@ class SupabaseService {
               hostInitial: hostInitial,
               joinerName: playerName,
               joinerInitial: playerInitial,
+              hostColorId: hostColorId,
+              joinerColorId: playerColorId,
             ));
             broadcastJoinerReady(
               joinerName: playerName,
               joinerInitial: playerInitial,
+              joinerColorId: playerColorId,
             );
           }
         }
@@ -268,6 +293,7 @@ class SupabaseService {
                 gridSize: gridSize,
                 hostName: playerName,
                 hostInitial: playerInitial,
+                hostColorId: playerColorId,
               );
             }
             break;
@@ -300,6 +326,7 @@ class SupabaseService {
           await channel.track({
             'name': playerName,
             'initial': playerInitial,
+            'colorId': playerColorId,
             'role': role,
             'gridSize': gridSize,
             'online': true,
@@ -312,6 +339,7 @@ class SupabaseService {
               gridSize: gridSize,
               hostName: playerName,
               hostInitial: playerInitial,
+              hostColorId: playerColorId,
             );
           } else {
             // Joiner starts a 6-second timeout to find host
@@ -357,6 +385,7 @@ class SupabaseService {
     required int gridSize,
     required String hostName,
     required String hostInitial,
+    String hostColorId = 'blue',
   }) async {
     if (_currentChannel == null) return;
     try {
@@ -366,6 +395,7 @@ class SupabaseService {
           'gridSize': gridSize,
           'hostName': hostName,
           'hostInitial': hostInitial,
+          'hostColorId': hostColorId,
         },
       );
     } catch (e) {
@@ -376,6 +406,7 @@ class SupabaseService {
   Future<void> broadcastJoinerReady({
     required String joinerName,
     required String joinerInitial,
+    String joinerColorId = 'coral',
   }) async {
     if (_currentChannel == null) return;
     try {
@@ -384,6 +415,7 @@ class SupabaseService {
         payload: {
           'joinerName': joinerName,
           'joinerInitial': joinerInitial,
+          'joinerColorId': joinerColorId,
         },
       );
     } catch (e) {
@@ -437,6 +469,170 @@ class SupabaseService {
       } catch (_) {}
       _currentChannel = null;
       _currentRoomCode = null;
+    }
+  }
+
+  /// Joins the public Quick Match queue:
+  /// - 0..15s: only matches players with the same [gridSize]
+  /// - 15..60s: expands to any waiting player if no same-size match was found
+  Future<void> findQuickMatch({
+    required String playerName,
+    required String playerInitial,
+    required int gridSize,
+    required void Function(String roomCode, OnlineRole assignedRole) onMatched,
+    required VoidCallback onTimeout,
+    VoidCallback? onExpandedToAnySize,
+    VoidCallback? onError,
+  }) async {
+    await cancelQuickMatch();
+    await leaveCurrentRoom();
+
+    if (!_isInitialized) {
+      final success = await initialize();
+      if (!success) {
+        onError?.call();
+        return;
+      }
+    }
+
+    try {
+      final client = Supabase.instance.client;
+      final myId =
+          '${DateTime.now().microsecondsSinceEpoch}_${math.Random().nextInt(99999)}';
+      bool matched = false;
+      bool allowAnySize = false;
+
+      final channel = client.channel(
+        'lobby:quick_match',
+        opts: const RealtimeChannelConfig(ack: true),
+      );
+
+      Map<String, dynamic> extractData(Map<String, dynamic> payload) {
+        if (payload['payload'] is Map<String, dynamic>) {
+          return payload['payload'] as Map<String, dynamic>;
+        }
+        return payload;
+      }
+
+      Future<void> tryPairFromPresence() async {
+        if (matched) return;
+        final states = channel.presenceState();
+        final sameSizePeers = <String>[];
+        final anySizePeers = <String>[];
+
+        for (final state in states) {
+          for (final presence in state.presences) {
+            final pid = presence.payload['id'] as String?;
+            final pSize = presence.payload['gridSize'] as int?;
+            if (pid != null && pid != myId) {
+              if (pSize == gridSize) {
+                sameSizePeers.add(pid);
+              }
+              anySizePeers.add(pid);
+            }
+          }
+        }
+
+        final candidates =
+            sameSizePeers.isNotEmpty ? sameSizePeers : (allowAnySize ? anySizePeers : <String>[]);
+        if (candidates.isEmpty) return;
+
+        candidates.sort();
+        final peerId = candidates.first;
+        // Deterministic tie-breaker: smaller ID acts as Host and initiates pairing
+        if (myId.compareTo(peerId) < 0) {
+          matched = true;
+          final roomCode = (1000 + math.Random().nextInt(9000)).toString();
+          try {
+            await channel.sendBroadcastMessage(
+              event: 'pair',
+              payload: {
+                'targetId': peerId,
+                'roomCode': roomCode,
+              },
+            );
+          } catch (_) {}
+          await Future.delayed(const Duration(milliseconds: 150));
+          await cancelQuickMatch();
+          onMatched(roomCode, OnlineRole.host);
+        }
+      }
+
+      channel.onBroadcast(
+        event: 'pair',
+        callback: (payload) async {
+          if (matched) return;
+          final data = extractData(payload);
+          final targetId = data['targetId'] as String?;
+          final roomCode = data['roomCode'] as String?;
+          if (targetId == myId && roomCode != null) {
+            matched = true;
+            await cancelQuickMatch();
+            onMatched(roomCode, OnlineRole.join);
+          }
+        },
+      );
+
+      channel.onPresenceSync((_) async {
+        await tryPairFromPresence();
+      });
+
+      channel.subscribe((status, error) async {
+        if (error != null) {
+          debugPrint('Quick match subscription error: $error');
+          if (!matched) {
+            await cancelQuickMatch();
+            onError?.call();
+          }
+          return;
+        }
+
+        if (status == RealtimeSubscribeStatus.subscribed) {
+          await channel.track({
+            'id': myId,
+            'name': playerName,
+            'initial': playerInitial,
+            'gridSize': gridSize,
+          });
+
+          _quickMatchFallbackTimer?.cancel();
+          _quickMatchFallbackTimer = Timer(const Duration(seconds: 15), () async {
+            if (!matched) {
+              allowAnySize = true;
+              onExpandedToAnySize?.call();
+              await tryPairFromPresence();
+            }
+          });
+
+          _quickMatchTimer?.cancel();
+          _quickMatchTimer = Timer(const Duration(seconds: 60), () async {
+            if (!matched) {
+              await cancelQuickMatch();
+              onTimeout();
+            }
+          });
+        }
+      });
+
+      _quickMatchChannel = channel;
+    } catch (e) {
+      debugPrint('Quick match error: $e');
+      await cancelQuickMatch();
+      onError?.call();
+    }
+  }
+
+  Future<void> cancelQuickMatch() async {
+    _quickMatchFallbackTimer?.cancel();
+    _quickMatchFallbackTimer = null;
+    _quickMatchTimer?.cancel();
+    _quickMatchTimer = null;
+    if (_quickMatchChannel != null) {
+      try {
+        await _quickMatchChannel!.untrack();
+        await Supabase.instance.client.removeChannel(_quickMatchChannel!);
+      } catch (_) {}
+      _quickMatchChannel = null;
     }
   }
 }

@@ -20,6 +20,7 @@ enum _SfxId {
   timerTick,
   emojiPop,
   boxCapture,
+  gameStart,
   matchWin,
   matchTie,
 }
@@ -29,7 +30,7 @@ class SoundService {
   factory SoundService() => _instance;
   SoundService._internal();
 
-  static const int _sfxCacheVersion = 1;
+  static const int _sfxCacheVersion = 2;
 
   bool _isMuted = false;
   bool get isMuted => _isMuted;
@@ -209,6 +210,15 @@ class SoundService {
             ),
       ),
       (
+        file: 'game_start.wav',
+        id: _SfxId.gameStart,
+        isLineTap: false,
+        build: () => _generateArpeggioWav(
+              notes: const [523.25, 659.25, 783.99],
+              durationMs: 210,
+            ),
+      ),
+      (
         file: 'match_win.wav',
         id: _SfxId.matchWin,
         isLineTap: false,
@@ -373,6 +383,13 @@ class SoundService {
       HapticFeedback.heavyImpact();
     }
     _playCached(_SfxId.errorBuzz);
+  }
+
+  void playGameStart() {
+    if (SettingsService().hapticsEnabled) {
+      HapticFeedback.mediumImpact();
+    }
+    _playCached(_SfxId.gameStart);
   }
 
   // --- Gameplay Sounds ---

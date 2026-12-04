@@ -16,6 +16,8 @@ import '../widgets/post_match_dialog.dart';
 import '../widgets/settings_sheet.dart';
 
 enum OnlineMatchState {
+  searchingQuickMatch,
+  quickMatchTimedOut,
   waitingForOpponent,
   connecting,
   ready,
@@ -60,6 +62,8 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   late String _p2DisplayName;
   late String _p1DisplayInitial;
   late String _p2DisplayInitial;
+  late PlayerColorOption _p1Color;
+  late PlayerColorOption _p2Color;
   OnlineMatchState _onlineMatchState = OnlineMatchState.playing;
 
   // Game state
@@ -83,12 +87,17 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   Timer? _turnCountdownTimer;
 
   // Online connection & opponent presence state
+  late OnlineRole _effectiveOnlineRole;
+  String? _effectiveRoomCode;
   bool _isOpponentOnline = true;
   String _connectionStatus = 'connected';
   int _disconnectCountdown = 30;
   Timer? _disconnectTimer;
   int _hostWaitRemaining = 180;
   Timer? _hostWaitTimer;
+  int _quickMatchRemaining = 60;
+  Timer? _quickMatchTimer;
+  bool _quickMatchExpandedToAny = false;
 
   // Game status
   bool _isGameOver = false;
@@ -112,18 +121,39 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     );
 
     _effectiveGridSize = widget.gridSize;
+    _effectiveOnlineRole = widget.onlineRole;
+    _effectiveRoomCode = widget.roomCode;
     _p1DisplayName = _settings.p1Name;
     _p2DisplayName =
         widget.gameMode == GameMode.ai ? 'AI Engine' : _settings.p2Name;
     _p1DisplayInitial = _settings.resolvedInitial(1);
     _p2DisplayInitial = _settings.resolvedInitial(2);
 
+    if (widget.gameMode == GameMode.ai) {
+      final resolved = AppTheme.resolveMatchColors(_settings.p1ColorId, 'coral');
+      _p1Color = resolved.p1;
+      _p2Color = resolved.p2;
+    } else if (widget.gameMode == GameMode.passAndPlay) {
+      final resolved = AppTheme.resolveMatchColors(
+          _settings.p1ColorId, _settings.p2ColorId);
+      _p1Color = resolved.p1;
+      _p2Color = resolved.p2;
+    } else {
+      _p1Color = AppTheme.colorById('blue');
+      _p2Color = AppTheme.colorById('coral');
+    }
+
     if (widget.gameMode == GameMode.online) {
-      _onlineMatchState = widget.onlineRole == OnlineRole.host
-          ? OnlineMatchState.waitingForOpponent
-          : OnlineMatchState.connecting;
-      if (widget.onlineRole == OnlineRole.host) {
-        _startHostWaitCountdown();
+      if (_effectiveOnlineRole == OnlineRole.quickMatch) {
+        _onlineMatchState = OnlineMatchState.searchingQuickMatch;
+        _startQuickMatchSearch();
+      } else {
+        _onlineMatchState = _effectiveOnlineRole == OnlineRole.host
+            ? OnlineMatchState.waitingForOpponent
+            : OnlineMatchState.connecting;
+        if (_effectiveOnlineRole == OnlineRole.host) {
+          _startHostWaitCountdown();
+        }
       }
     }
 
@@ -150,17 +180,79 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     _hintTimer?.cancel();
     _disconnectTimer?.cancel();
     _hostWaitTimer?.cancel();
+    _quickMatchTimer?.cancel();
     if (widget.gameMode == GameMode.online) {
+      _supabase.cancelQuickMatch();
       _supabase.leaveCurrentRoom();
     }
     super.dispose();
   }
 
+  void _startQuickMatchSearch() {
+    _quickMatchTimer?.cancel();
+    setState(() {
+      _quickMatchRemaining = 60;
+      _quickMatchExpandedToAny = false;
+      _onlineMatchState = OnlineMatchState.searchingQuickMatch;
+    });
+
+    _quickMatchTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted ||
+          _onlineMatchState != OnlineMatchState.searchingQuickMatch) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        _quickMatchRemaining = (_quickMatchRemaining - 1).clamp(0, 60);
+      });
+    });
+
+    _supabase.findQuickMatch(
+      playerName: _settings.p1Name,
+      playerInitial: _settings.p1Initial,
+      gridSize: widget.gridSize,
+      onExpandedToAnySize: () {
+        if (!mounted) return;
+        setState(() {
+          _quickMatchExpandedToAny = true;
+        });
+      },
+      onMatched: (roomCode, assignedRole) {
+        if (!mounted) return;
+        _quickMatchTimer?.cancel();
+        setState(() {
+          _effectiveOnlineRole = assignedRole;
+          _effectiveRoomCode = roomCode;
+          _onlineMatchState = assignedRole == OnlineRole.host
+              ? OnlineMatchState.waitingForOpponent
+              : OnlineMatchState.connecting;
+        });
+        _initOnlineOrLocal();
+      },
+      onTimeout: () {
+        if (!mounted) return;
+        _quickMatchTimer?.cancel();
+        setState(() {
+          _onlineMatchState = OnlineMatchState.quickMatchTimedOut;
+        });
+      },
+      onError: () {
+        if (!mounted) return;
+        _quickMatchTimer?.cancel();
+        setState(() {
+          _onlineMatchState = OnlineMatchState.quickMatchTimedOut;
+        });
+      },
+    );
+  }
+
   void _initOnlineOrLocal() {
-    if (widget.gameMode == GameMode.online && widget.roomCode != null) {
+    if (widget.gameMode == GameMode.online &&
+        _effectiveRoomCode != null &&
+        _effectiveOnlineRole != OnlineRole.quickMatch) {
       final myName = _settings.p1Name;
       final myInitial = _settings.p1Initial;
-      final myRole = widget.onlineRole == OnlineRole.host ? 'host' : 'join';
+      final myRole = _effectiveOnlineRole == OnlineRole.host ? 'host' : 'join';
 
       _supabase.onConnectionStatusChanged = (status) {
         if (!mounted) return;
@@ -188,19 +280,32 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
         _hostWaitTimer?.cancel();
         final initialCollision =
             config.hostInitial.toUpperCase() == config.joinerInitial.toUpperCase();
+        final resolvedColors = AppTheme.resolveMatchColors(
+          config.hostColorId,
+          config.joinerColorId,
+        );
         setState(() {
           _effectiveGridSize = config.gridSize;
           _p1DisplayName = config.hostName;
           _p1DisplayInitial = initialCollision ? 'P1' : config.hostInitial;
           _p2DisplayName = config.joinerName;
           _p2DisplayInitial = initialCollision ? 'P2' : config.joinerInitial;
+          _p1Color = resolvedColors.p1;
+          _p2Color = resolvedColors.p2;
           _isOpponentOnline = true;
           _onlineMatchState = OnlineMatchState.ready;
           _currentPlayer = 1; // Host always starts
         });
+        if (resolvedColors.didFallback) {
+          showDotBoxSnackBar(
+            context,
+            'Colors were too close — using Blue & Coral.',
+          );
+        }
         _sound.playBoxCapture();
         Future.delayed(const Duration(milliseconds: 1100), () {
           if (mounted) {
+            _sound.playGameStart();
             setState(() {
               _onlineMatchState = OnlineMatchState.playing;
             });
@@ -249,9 +354,10 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       };
 
       _supabase.joinRoom(
-        roomCode: widget.roomCode!,
+        roomCode: _effectiveRoomCode!,
         playerName: myName,
         playerInitial: myInitial,
+        playerColorId: _settings.p1ColorId,
         role: myRole,
         gridSize: widget.gridSize,
       );
@@ -263,7 +369,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     _turnCountdownTimer?.cancel();
     _disconnectTimer?.cancel();
 
-    final myPlayerNum = widget.onlineRole == OnlineRole.host ? 1 : 2;
+    final myPlayerNum = _effectiveOnlineRole == OnlineRole.host ? 1 : 2;
     for (int r = 0; r < _effectiveGridSize; r++) {
       for (int c = 0; c < _effectiveGridSize; c++) {
         final key = '${r}_$c';
@@ -277,7 +383,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
 
     showDotBoxSnackBar(
       context,
-      widget.onlineRole == OnlineRole.host
+      _effectiveOnlineRole == OnlineRole.host
           ? '$_p2DisplayName has forfeited. You win!'
           : '$_p1DisplayName has forfeited. You win!',
       duration: const Duration(seconds: 4),
@@ -286,7 +392,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
 
   void _showOpponentRematchRequestDialog() {
     final opponentName =
-        widget.onlineRole == OnlineRole.host ? _p2DisplayName : _p1DisplayName;
+        _effectiveOnlineRole == OnlineRole.host ? _p2DisplayName : _p1DisplayName;
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -407,7 +513,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     if (_isGameOver) return;
     _turnCountdownTimer?.cancel();
 
-    final myPlayerNum = widget.onlineRole == OnlineRole.host ? 1 : 2;
+    final myPlayerNum = _effectiveOnlineRole == OnlineRole.host ? 1 : 2;
     for (int r = 0; r < _effectiveGridSize; r++) {
       for (int c = 0; c < _effectiveGridSize; c++) {
         final key = '${r}_$c';
@@ -495,6 +601,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
               isAi: false,
               highlighted: true,
               onTap: () {
+                _sound.playGameStart();
                 Navigator.of(dialogCtx).pop();
                 setState(() {
                   _currentPlayer = 1;
@@ -515,6 +622,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
               isAi: widget.gameMode == GameMode.ai,
               highlighted: false,
               onTap: () {
+                _sound.playGameStart();
                 Navigator.of(dialogCtx).pop();
                 setState(() {
                   _currentPlayer = 2;
@@ -541,6 +649,9 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                   _currentPlayer = randomPlayer;
                 });
                 _resetTurnTimer();
+                Future.delayed(const Duration(milliseconds: 140), () {
+                  if (mounted) _sound.playGameStart();
+                });
                 if (randomPlayer == 2 && widget.gameMode == GameMode.ai) {
                   _triggerAiMove();
                 }
@@ -578,7 +689,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(18),
               border: Border.all(
-                color: highlighted ? AppTheme.playerBlue : AppTheme.border,
+                color: highlighted ? _p1Color.fill : AppTheme.border,
                 width: AppTheme.borderWidth,
               ),
             ),
@@ -588,6 +699,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                   initial: initial,
                   isAi: isAi,
                   isPlayer1: isPlayer1,
+                  fillColor: isPlayer1 ? _p1Color.fill : _p2Color.fill,
                   size: 44,
                 ),
                 const SizedBox(width: 14),
@@ -672,7 +784,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     if (widget.gameMode == GameMode.ai && _currentPlayer == 2) return true;
     if (widget.gameMode == GameMode.online) {
       if (_onlineMatchState != OnlineMatchState.playing) return true;
-      final myPlayerNum = widget.onlineRole == OnlineRole.host ? 1 : 2;
+      final myPlayerNum = _effectiveOnlineRole == OnlineRole.host ? 1 : 2;
       if (_currentPlayer != myPlayerNum) return true;
       if (!_isOpponentOnline) return true;
     }
@@ -820,7 +932,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     if (!_statsRecorded) {
       _statsRecorded = true;
       final isLocalP1 = widget.gameMode != GameMode.online ||
-          widget.onlineRole == OnlineRole.host;
+          _effectiveOnlineRole == OnlineRole.host;
       StatsService().recordMatch(
         mode: widget.gameMode,
         difficulty: widget.gameMode == GameMode.ai ? widget.aiDifficulty : null,
@@ -848,6 +960,10 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
           p1Score: p1Score,
           p2Score: p2Score,
           totalMoves: _claimedLines.length,
+          p1Color: _p1Color.fill,
+          p1TextColor: _p1Color.textColor(AppTheme.isDark),
+          p2Color: _p2Color.fill,
+          p2TextColor: _p2Color.textColor(AppTheme.isDark),
           onPlayAgain: () {
             if (widget.gameMode == GameMode.online) {
               _supabase.broadcastRematchRequest();
@@ -994,7 +1110,21 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
               onPressed: () async {
                 Navigator.of(ctx).pop();
                 await SettingsSheet.show(context);
-                if (mounted) setState(() {});
+                if (mounted) {
+                  setState(() {
+                    if (widget.gameMode == GameMode.ai) {
+                      final resolved = AppTheme.resolveMatchColors(
+                          _settings.p1ColorId, 'coral');
+                      _p1Color = resolved.p1;
+                      _p2Color = resolved.p2;
+                    } else if (widget.gameMode == GameMode.passAndPlay) {
+                      final resolved = AppTheme.resolveMatchColors(
+                          _settings.p1ColorId, _settings.p2ColorId);
+                      _p1Color = resolved.p1;
+                      _p2Color = resolved.p2;
+                    }
+                  });
+                }
               },
               height: 50,
               fontSize: 18,
@@ -1098,7 +1228,9 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       case GameMode.passAndPlay:
         return 'Pass & Play';
       case GameMode.online:
-        return 'Room ${widget.roomCode ?? '----'}';
+        return _effectiveRoomCode != null
+            ? 'Room $_effectiveRoomCode'
+            : 'Quick Match';
     }
   }
 
@@ -1249,6 +1381,8 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                                             activePlayer: _currentPlayer,
                                             p1Initial: _p1DisplayInitial,
                                             p2Initial: _p2DisplayInitial,
+                                            p1Color: _p1Color.fill,
+                                            p2Color: _p2Color.fill,
                                           ),
                                         );
                                       },
@@ -1308,7 +1442,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
               ),
             ),
 
-            // Confetti Overlay
+            // Victory Celebration Confetti Cannons (Center + Left + Right)
             Align(
               alignment: Alignment.topCenter,
               child: ConfettiWidget(
@@ -1316,12 +1450,51 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                 blastDirectionality: BlastDirectionality.explosive,
                 shouldLoop: false,
                 colors: const [
+                  AppTheme.primaryYellow,
                   AppTheme.playerBlue,
                   AppTheme.aiCoral,
-                  AppTheme.primaryYellow,
+                  Color(0xFFFAFAFA),
                 ],
-                numberOfParticles: 36,
-                gravity: 0.18,
+                numberOfParticles: 45,
+                maxBlastForce: 26,
+                minBlastForce: 10,
+                gravity: 0.22,
+                emissionFrequency: 0.04,
+              ),
+            ),
+            Align(
+              alignment: Alignment.topLeft,
+              child: ConfettiWidget(
+                confettiController: _confettiController,
+                blastDirection: math.pi / 4,
+                shouldLoop: false,
+                colors: const [
+                  AppTheme.primaryYellow,
+                  AppTheme.playerBlue,
+                  AppTheme.aiCoral,
+                ],
+                numberOfParticles: 24,
+                maxBlastForce: 28,
+                minBlastForce: 12,
+                gravity: 0.24,
+                emissionFrequency: 0.05,
+              ),
+            ),
+            Align(
+              alignment: Alignment.topRight,
+              child: ConfettiWidget(
+                confettiController: _confettiController,
+                blastDirection: 3 * math.pi / 4,
+                shouldLoop: false,
+                colors: const [
+                  AppTheme.primaryYellow,
+                  AppTheme.playerBlue,
+                  AppTheme.aiCoral,
+                ],
+                numberOfParticles: 24,
+                maxBlastForce: 28,
+                minBlastForce: 12,
+                gravity: 0.24,
                 emissionFrequency: 0.05,
               ),
             ),
@@ -1436,14 +1609,23 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     required bool isActive,
   }) {
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final accent = isPlayer1 ? AppTheme.playerBlue : AppTheme.aiCoral;
-    final accentText =
-        isPlayer1 ? AppTheme.playerBlueText : AppTheme.aiCoralText;
-    final activeBg = isPlayer1
-        ? AppTheme.selectedCardBg
-        : (AppTheme.isDark
-            ? const Color(0xFF1F1215)
-            : const Color(0xFFFFEEF1));
+    final colorOpt = isPlayer1 ? _p1Color : _p2Color;
+    final accent = colorOpt.fill;
+    final accentText = colorOpt.textColor(AppTheme.isDark);
+    final activeBg = colorOpt.activeCardBg(AppTheme.isDark);
+
+    final String statusTag;
+    if (!isActive) {
+      statusTag = 'WAITING';
+    } else if (isAi) {
+      statusTag = 'AI MOVE';
+    } else if (widget.gameMode == GameMode.online) {
+      final isMyCard = (isPlayer1 && _effectiveOnlineRole == OnlineRole.host) ||
+          (!isPlayer1 && _effectiveOnlineRole == OnlineRole.join);
+      statusTag = isMyCard ? 'YOUR MOVE' : 'THEIR MOVE';
+    } else {
+      statusTag = 'YOUR MOVE';
+    }
 
     return AnimatedContainer(
       duration:
@@ -1466,6 +1648,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                 initial: initial,
                 isAi: isAi,
                 isPlayer1: isPlayer1,
+                fillColor: accent,
                 size: 32,
               ),
               const SizedBox(width: 10),
@@ -1501,7 +1684,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Text(
-                  isActive ? 'YOUR MOVE' : 'WAITING',
+                  statusTag,
                   style: AppTheme.bodyStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
@@ -1528,9 +1711,9 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     } else if (_justClaimedBox) {
       chipText = 'Box! Go again';
     } else if (widget.gameMode == GameMode.online) {
-      final isMyTurn = (widget.onlineRole == OnlineRole.host &&
+      final isMyTurn = (_effectiveOnlineRole == OnlineRole.host &&
               _currentPlayer == 1) ||
-          (widget.onlineRole == OnlineRole.join && _currentPlayer == 2);
+          (_effectiveOnlineRole == OnlineRole.join && _currentPlayer == 2);
       final activeName =
           _currentPlayer == 1 ? _p1DisplayName : _p2DisplayName;
       chipText = isMyTurn ? 'Your move' : "$activeName's move";
@@ -1614,9 +1797,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                   height: 8,
                   decoration: BoxDecoration(
                     color: i < owners.length
-                        ? (owners[i] == 1
-                            ? AppTheme.playerBlue
-                            : AppTheme.aiCoral)
+                        ? (owners[i] == 1 ? _p1Color.fill : _p2Color.fill)
                         : AppTheme.border,
                     borderRadius:
                         BorderRadius.circular(AppTheme.radiusProgressSeg),
@@ -1776,7 +1957,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildOnlineLobbyView() {
-    final code = (widget.roomCode ?? '----').padRight(4, '-');
+    final code = (_effectiveRoomCode ?? '----').padRight(4, '-');
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final blobAsset = isDark
@@ -1799,15 +1980,166 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (_onlineMatchState == OnlineMatchState.waitingForOpponent) ...[
+              if (_onlineMatchState == OnlineMatchState.searchingQuickMatch) ...[
                 SizedBox(
-                  width: 110,
-                  height: 110,
-                  child: Lottie.asset(
-                    blobAsset,
-                    fit: BoxFit.contain,
-                    repeat: true,
-                    animate: !reduceMotion,
+                  width: 150,
+                  height: 150,
+                  child: Transform.scale(
+                    scale: 1.45,
+                    child: Lottie.asset(
+                      blobAsset,
+                      fit: BoxFit.contain,
+                      repeat: true,
+                      animate: !reduceMotion,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Finding opponent...',
+                  style: AppTheme.displayStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _quickMatchExpandedToAny
+                      ? 'No $_effectiveGridSize×$_effectiveGridSize match yet — expanding to any board size.'
+                      : 'Matching $_effectiveGridSize×$_effectiveGridSize players first...',
+                  style: AppTheme.bodyStyle(
+                    fontSize: 14,
+                    color: AppTheme.textMuted,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: AppTheme.primaryYellow,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Searching...',
+                      style: AppTheme.bodyStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surface2,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: AppTheme.border, width: 1.5),
+                      ),
+                      child: Text(
+                        '${_quickMatchRemaining}s',
+                        style: AppTheme.displayStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          tabularFigures: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius:
+                      BorderRadius.circular(AppTheme.radiusProgressSeg),
+                  child: LinearProgressIndicator(
+                    value: (_quickMatchRemaining / 60.0).clamp(0.0, 1.0),
+                    minHeight: 6,
+                    backgroundColor: AppTheme.border,
+                    valueColor: const AlwaysStoppedAnimation<Color>(
+                      AppTheme.primaryYellow,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                DotBoxSecondaryButton(
+                  label: 'Cancel',
+                  onPressed: () {
+                    _quickMatchTimer?.cancel();
+                    _supabase.cancelQuickMatch();
+                    Navigator.of(context).pop();
+                  },
+                  height: 52,
+                  fontSize: 18,
+                ),
+              ] else if (_onlineMatchState ==
+                  OnlineMatchState.quickMatchTimedOut) ...[
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: const BoxDecoration(
+                    color: AppTheme.aiCoral,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.person_search_rounded,
+                    color: AppTheme.inkOnAccent,
+                    size: 28,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'No opponent found',
+                  style: AppTheme.displayStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'No players were in the queue right now. Try again or create a room code.',
+                  style: AppTheme.bodyStyle(
+                    fontSize: 14,
+                    color: AppTheme.textMuted,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 22),
+                DotBoxPrimaryButton(
+                  label: 'Try again',
+                  onPressed: _startQuickMatchSearch,
+                  height: 52,
+                  fontSize: 18,
+                ),
+                const SizedBox(height: 10),
+                DotBoxSecondaryButton(
+                  label: 'Back to Home',
+                  onPressed: () {
+                    _supabase.cancelQuickMatch();
+                    Navigator.of(context).pop();
+                  },
+                  height: 50,
+                  fontSize: 18,
+                ),
+              ] else if (_onlineMatchState ==
+                  OnlineMatchState.waitingForOpponent) ...[
+                SizedBox(
+                  width: 150,
+                  height: 150,
+                  child: Transform.scale(
+                    scale: 1.45,
+                    child: Lottie.asset(
+                      blobAsset,
+                      fit: BoxFit.contain,
+                      repeat: true,
+                      animate: !reduceMotion,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -1863,7 +2195,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                       semanticLabel: 'Copy room code',
                       onPressed: () {
                         Clipboard.setData(
-                            ClipboardData(text: widget.roomCode ?? ''));
+                            ClipboardData(text: _effectiveRoomCode ?? ''));
                         showDotBoxSnackBar(context, 'Room code copied!');
                       },
                     ),
@@ -2157,6 +2489,8 @@ class _BoardPainter extends CustomPainter {
   final int activePlayer;
   final String p1Initial;
   final String p2Initial;
+  final Color p1Color;
+  final Color p2Color;
 
   _BoardPainter({
     required this.gridSize,
@@ -2171,6 +2505,8 @@ class _BoardPainter extends CustomPainter {
     required this.activePlayer,
     required this.p1Initial,
     required this.p2Initial,
+    required this.p1Color,
+    required this.p2Color,
   });
 
   @override
@@ -2210,7 +2546,7 @@ class _BoardPainter extends CustomPainter {
           );
 
           final fillPaint = Paint()
-            ..color = isP1 ? AppTheme.playerBlue : AppTheme.aiCoral
+            ..color = isP1 ? p1Color : p2Color
             ..style = PaintingStyle.fill;
 
           canvas.drawRRect(
@@ -2329,8 +2665,7 @@ class _BoardPainter extends CustomPainter {
     // 4. Draw Touch Preview Line
     if (previewLine != null && !claimedLines.containsKey(previewLine!.key)) {
       final previewColor =
-          (activePlayer == 1 ? AppTheme.playerBlue : AppTheme.aiCoral)
-              .withValues(alpha: 0.45);
+          (activePlayer == 1 ? p1Color : p2Color).withValues(alpha: 0.45);
       final previewPaint = Paint()
         ..color = previewColor
         ..strokeWidth = lineStrokeWidth
@@ -2347,7 +2682,7 @@ class _BoardPainter extends CustomPainter {
     // 5. Draw Claimed Edges (9px round-cap lines)
     claimedLines.forEach((key, player) {
       final parsed = LineKey.parse(key);
-      final playerColor = player == 1 ? AppTheme.playerBlue : AppTheme.aiCoral;
+      final playerColor = player == 1 ? p1Color : p2Color;
 
       final p1 = getDotPos(parsed.row, parsed.col);
       final p2 = parsed.isHorizontal

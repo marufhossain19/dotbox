@@ -483,6 +483,7 @@ class DotBoxAvatar extends StatelessWidget {
   final bool isAi;
   final bool isPlayer1;
   final double size;
+  final Color? fillColor;
 
   const DotBoxAvatar({
     super.key,
@@ -490,11 +491,12 @@ class DotBoxAvatar extends StatelessWidget {
     this.isAi = false,
     required this.isPlayer1,
     this.size = 32,
+    this.fillColor,
   });
 
   @override
   Widget build(BuildContext context) {
-    final bg = isPlayer1 ? AppTheme.playerBlue : AppTheme.aiCoral;
+    final bg = fillColor ?? (isPlayer1 ? AppTheme.playerBlue : AppTheme.aiCoral);
     final fg = AppTheme.inkOnAccent;
     return Container(
       width: size,
